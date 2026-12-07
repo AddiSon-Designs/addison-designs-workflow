@@ -13,9 +13,19 @@ create table if not exists public.customer_order_requests (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+alter table public.customer_order_requests
+  add column if not exists requested_due_date date,
+  add column if not exists color_preferences jsonb not null default '{}'::jsonb,
+  add column if not exists artwork_files jsonb not null default '[]'::jsonb;
+alter table public.customer_order_requests drop constraint if exists customer_order_requests_artwork_files_check;
+alter table public.customer_order_requests add constraint customer_order_requests_artwork_files_check
+  check (jsonb_typeof(artwork_files) = 'array' and jsonb_array_length(artwork_files) <= 3 and pg_column_size(artwork_files) <= 4000000);
+alter table public.customer_order_requests drop constraint if exists customer_order_requests_color_preferences_check;
+alter table public.customer_order_requests add constraint customer_order_requests_color_preferences_check
+  check (jsonb_typeof(color_preferences) = 'object' and pg_column_size(color_preferences) <= 3000);
 alter table public.customer_order_requests enable row level security;
 revoke all on public.customer_order_requests from anon, authenticated;
-grant insert (business_name, contact_name, contact_email, phone, invoice_email, items, notes)
+grant insert (business_name, contact_name, contact_email, phone, invoice_email, items, notes, requested_due_date, color_preferences, artwork_files)
   on public.customer_order_requests to anon;
 grant select, update on public.customer_order_requests to authenticated;
 drop policy if exists "Public customers can submit order requests" on public.customer_order_requests;
@@ -29,6 +39,12 @@ with check (
   and char_length(btrim(phone)) between 3 and 60
   and jsonb_typeof(items) = 'array'
   and jsonb_array_length(items) between 1 and 30
+  and (requested_due_date is null or requested_due_date >= current_date)
+  and jsonb_typeof(color_preferences) = 'object'
+  and pg_column_size(color_preferences) <= 3000
+  and jsonb_typeof(artwork_files) = 'array'
+  and jsonb_array_length(artwork_files) <= 3
+  and pg_column_size(artwork_files) <= 4000000
 );
 drop policy if exists "Shop staff can read order requests" on public.customer_order_requests;
 create policy "Shop staff can read order requests"
