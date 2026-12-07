@@ -728,10 +728,11 @@ function screenJobBreakdown(){
 }
 function screenJobQuantity(count,mesh,entries){
  const label=mesh===null?'All screen requirements':mesh+' mesh';
- const list=[...entries.values()].map(({job,count})=>{
+ const list=[...entries.values()].map(({job,count,meshes})=>{
   const meta=job.custom?.addisonOrder||{},item=meta.item||{};
+  const meshDetail=mesh===null?[...(meshes||new Map())].sort(([a],[b])=>screenMeshCompare(a,b)).map(([size,qty])=>(size==='Not specified'?'Mesh not specified':size+' mesh')+': '+qty).join(' · '):(mesh==='Not specified'?'Mesh not specified':mesh+' mesh');
   const detail=[meta.orderNumber?'Order '+meta.orderNumber:'',item.manufacturer||job.manufacturer,item.model||item.style,job.garment].filter(Boolean).join(' · ');
-  return '<li><strong>'+esc(job.customer||job.title)+'</strong><div>'+esc(job.title!==job.customer?job.title:'')+'</div>'+(detail?'<small>'+esc(detail)+'</small>':'')+'<small>'+count+' screen'+(count===1?'':'s')+'</small></li>';
+  return '<li><strong>'+esc(job.customer||job.title)+'</strong><div>'+esc(job.title!==job.customer?job.title:'')+'</div>'+(detail?'<small>'+esc(detail)+'</small>':'')+'<small>'+count+' screen'+(count===1?'':'s')+' · '+esc(meshDetail)+'</small></li>';
  }).join('');
  return '<details class="screen-job-details"><summary aria-label="'+esc(label+': '+count+' screens. Show requiring jobs')+'">'+count+'</summary><div class="screen-job-popover"><strong>'+esc(label)+'</strong>'+(list?'<ul>'+list+'</ul><small>Matching garments can share screens; shared screens count once in the total.</small>':'<p>No jobs currently need these screens.</p>')+'</div></details>';
 }
@@ -740,7 +741,7 @@ function screenMeshChip(mesh,count){return '<div class="screen-mesh-item"><stron
 function screenMeshChipList(entries,empty){return entries.length?entries.map(([mesh,count])=>screenMeshChip(mesh,count)).join(''):'<span class="screen-tally-empty">'+empty+'</span>'}
 function renderScreenTally(){
  const counts=screenCountsFromJobs(),inventory=screenInventoryValues(),breakdown=screenJobBreakdown(),allJobs=new Map();
- for(const entries of breakdown.values())for(const [id,entry] of entries){const existing=allJobs.get(id)||{job:entry.job,count:0};existing.count+=entry.count;allJobs.set(id,existing)}
+ for(const [mesh,entries] of breakdown)for(const [id,entry] of entries){const existing=allJobs.get(id)||{job:entry.job,count:0,meshes:new Map()};existing.count+=entry.count;existing.meshes.set(mesh,entry.count);allJobs.set(id,existing)}
  const meshes=[...new Set([...counts.keys(),...Object.keys(inventory)])].sort(screenMeshCompare);
  const rows=meshes.map(mesh=>{const jobs=counts.get(mesh)||0,onHand=Math.max(0,Number(inventory[mesh]||0)),make=Math.max(0,jobs+2-onHand);return{mesh,jobs,onHand,make}});
  const totals=rows.reduce((sum,row)=>({jobs:sum.jobs+row.jobs,onHand:sum.onHand+row.onHand,make:sum.make+row.make}),{jobs:0,onHand:0,make:0});
