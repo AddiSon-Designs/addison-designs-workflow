@@ -286,11 +286,42 @@ function renderUpcomingBoard(){
  const cards=data.jobs.filter(isUpcomingPlaceholder),draft=savedDraft();
  const draftCard=draft?'<article class="job upcoming-placeholder-card" id="resumeDraft"><div class="job-title-row"><div class="job-title">'+esc(draft.customer||'Untitled order')+'</div></div><div class="upcoming-card-hint">Unfinished order · '+draft.items.length+' saved item(s) · Resume</div></article>':'';
  const cardHTML=cards.map(job=>{const info=job.custom?.upcomingPlaceholder||{},orderDraftData=job.custom?.addisonOrderDraft;return '<article class="job upcoming-placeholder-card" data-upcoming-card="'+esc(job.id)+'"><div class="job-title-row"><div class="job-title">'+esc(info.customer||job.title||'Upcoming customer')+'</div></div>'+(info.contact?'<div class="upcoming-card-contact">'+esc(info.contact)+'</div>':'')+'<div class="upcoming-card-hint">'+(orderDraftData?'Unfinished order · '+(orderDraftData.items||[]).length+' saved item(s) · Click to resume':'Placeholder · Click to view')+'</div></article>'}).join('');
- $('board').innerHTML='<div class="column upcoming-column"><div class="colhead"><div><span class="colname">Upcoming</span><span class="colcount">'+(cards.length+(draft?1:0))+'</span></div></div><div class="cards">'+(draftCard+cardHTML||'<div class="empty">No upcoming placeholders yet</div>')+'</div><button class="col-add" id="addUpcomingCard">＋ Add a card</button></div>';
+ const requestCards=customerOrderRequests.map(request=>'<article class="job upcoming-placeholder-card guest-request-card" data-customer-request="'+esc(request.id)+'"><div class="job-title-row"><div class="job-title">'+esc(request.business_name)+'</div></div><div class="upcoming-card-contact">'+esc(request.contact_name)+'</div><div class="upcoming-card-hint">Customer request · '+(Array.isArray(request.items)?request.items.length:0)+' item(s) · Click to review</div></article>').join('');
+ const count=cards.length+(draft?1:0)+customerOrderRequests.length;
+ $('board').innerHTML='<div class="column upcoming-column"><div class="colhead"><div><span class="colname">Upcoming</span><span class="colcount">'+count+'</span></div></div><div class="cards">'+(draftCard+requestCards+cardHTML||'<div class="empty">No upcoming placeholders yet</div>')+'</div><button class="col-add" id="addUpcomingCard">＋ Add a card</button></div>';
  if($('resumeDraft'))$('resumeDraft').onclick=resumeDraft;
  document.querySelectorAll('[data-upcoming-card]').forEach(card=>card.onclick=()=>{const item=data.jobs.find(job=>job.id===card.dataset.upcomingCard);if(item?.custom?.addisonOrderDraft)resumeSharedOrderDraft(item.id);else openUpcomingCard(card.dataset.upcomingCard)});
+ document.querySelectorAll('[data-customer-request]').forEach(card=>card.onclick=()=>openCustomerOrderRequest(card.dataset.customerRequest));
  $('addUpcomingCard').onclick=()=>openUpcomingCardForm();
 }
+function openCustomerOrderRequest(id){
+ const request=customerOrderRequests.find(item=>item.id===id);if(!request)return;
+ const items=Array.isArray(request.items)?request.items:[];
+ const itemMarkup=items.map((item,index)=>'<div class="guest-request-item"><strong>'+esc((index+1)+'. '+(item.category||'Request')+(item.type?' · '+item.type:''))+'</strong>'+(item.model?'<p>Style / model: '+esc(item.model)+'</p>':'')+(item.quantity?'<p>Quantity: '+esc(item.quantity)+'</p>':'')+(item.description?'<p>'+esc(item.description)+'</p>':'')+'</div>').join('');
+ const row=(label,value)=>'<div><small>'+label+'</small><strong>'+esc(value||'—')+'</strong></div>';
+ $('modalRoot').innerHTML='<div class="modal-backdrop" id="guestRequestBackdrop"><div class="modal upcoming-modal" role="dialog" aria-modal="true"><div class="modalhead"><div><h2>'+esc(request.business_name)+'</h2><div class="hint">Customer request · Waiting for your review</div></div><button class="close" id="guestRequestClose">×</button></div><div class="form"><div class="order-section"><div class="sectiontitle">Customer information</div><div class="guest-request-contact">'+row('Business / organization',request.business_name)+row('Point of contact',request.contact_name)+row('Contact email',request.contact_email)+row('Phone',request.phone)+row('Invoice email',request.invoice_email)+'</div></div><div class="order-section"><div class="sectiontitle">Requested work</div><div class="guest-request-items">'+(itemMarkup||'<div class="hint">No items included.</div>')+'</div></div>'+(request.notes?'<div class="order-section"><div class="sectiontitle">Additional notes</div><div class="upcoming-notes">'+esc(request.notes).replace(/\n/g,'<br>')+'</div></div>':'')+'</div><div class="modalfoot"><button class="btn" id="closeGuestRequest">Close</button><div class="footright"><button class="btn danger" id="declineGuestRequest">Decline request</button><button class="btn primary" id="createJobFromGuestRequest">Create job</button></div></div></div></div>';
+ const close=closeModal;$('guestRequestClose').onclick=close;$('closeGuestRequest').onclick=close;$('guestRequestBackdrop').onclick=e=>{if(e.target.id==='guestRequestBackdrop')close()};
+ $('declineGuestRequest').onclick=()=>setCustomerRequestStatus(request,'declined');
+ $('createJobFromGuestRequest').onclick=()=>acceptCustomerRequest(request);
+}
+async function setCustomerRequestStatus(request,status){
+ const button=status==='declined'?$('declineGuestRequest'):$('createJobFromGuestRequest');if(button){button.disabled=true;button.textContent=status==='declined'?'Declining…':'Creating…'}
+ const {error}=await supabaseClient.from('customer_order_requests').update({status}).eq('id',request.id);
+ if(error){if(button){button.disabled=false;button.textContent=status==='declined'?'Decline request':'Create job'}toast('The request could not be updated: '+error.message);return false}
+ customerOrderRequests=customerOrderRequests.filter(item=>item.id!==request.id);render();return true;
+}
+async function acceptCustomerRequest(request){
+ const board=boardRecord('Shop Work'),stage=stageRecord('Shop Work','Need to Do')||remoteStageRows.find(item=>item.board_id===board?.id);if(!board||!stage){toast('The shared Upcoming board is unavailable.');return}
+ const id=makeId(),lines=(request.items||[]).map((item,index)=>[index+1+'. '+(item.category||'Request')+(item.type?' · '+item.type:''),item.model?'Style / model: '+item.model:'',item.quantity?'Quantity: '+item.quantity:'',item.description||''].filter(Boolean).join('\n')).join('\n\n');
+ const notes=['Customer request',lines,request.notes?'Additional notes: '+request.notes:'',request.invoice_email?'Invoice email: '+request.invoice_email:''].filter(Boolean).join('\n\n');
+ const placeholder={id,title:request.business_name,board:'Shop Work',stage:stage.name,order:Date.now(),customer:'',quantity:'',garment:'',dueDate:'',scheduleDate:'',workArea:'Shop Work',duration:1,description:'',mockup:'',invoice:'Not invoiced',artworkRequired:false,printScreens:{front:[],back:[],combine:false},custom:{upcomingPlaceholder:{customer:request.business_name,contact:request.contact_name,phone:request.phone,email:request.contact_email,notes},customerRequestId:request.id},childType:'upcoming-placeholder'};
+ const accepted=await setCustomerRequestStatus(request,'accepted');if(!accepted)return;
+ data.jobs.push(placeholder);save();render();
+ try{const synced=await saveAndSyncNow();if(!synced)throw new Error('The shared shop did not confirm the save.')}
+ catch(error){data.jobs=data.jobs.filter(job=>job.id!==id);save();await supabaseClient.from('customer_order_requests').update({status:'new'}).eq('id',request.id);customerOrderRequests.push(request);render();toast('The upcoming card could not be saved: '+(error.message||'Try again.'));return}
+ createOrderFromUpcoming(id);
+}
+
 async function deleteUpcomingJobCard(id,button){
  const job=data.jobs.find(item=>item.id===id&&isUpcomingPlaceholder(item));if(!job)return;
  if(!confirm('Delete this upcoming card'+(job.custom?.addisonOrderDraft?' and its unfinished order':'')+'?'))return;
