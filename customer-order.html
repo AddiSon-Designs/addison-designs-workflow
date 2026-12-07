@@ -52,9 +52,9 @@ const categories=[
  {name:'3D Printing',sub:[]},{name:'Artwork',sub:[]},{name:'Signs & Banners',sub:[]},{name:'Ornaments',sub:[]}
 ];
 let contactData=null,selectedCategory=null,requestItems=[];
-const nowLocal=new Date(),todayLocal=nowLocal.getFullYear()+'-'+String(nowLocal.getMonth()+1).padStart(2,'0')+'-'+String(nowLocal.getDate()).padStart(2,'0');$('requestedDueDate').min=todayLocal;
+const nowLocal=new Date(),todayLocal=nowLocal.getFullYear()+'-'+String(nowLocal.getMonth()+1).padStart(2,'0')+'-'+String(nowLocal.getDate()).padStart(2,'0');
 const MAX_ARTWORK_FILES=3,MAX_ARTWORK_TOTAL=2*1024*1024,ALLOWED_ARTWORK=new Set(['image/png','image/jpeg','application/pdf']);
-const $=id=>document.getElementById(id);
+const $=id=>document.getElementById(id);$('requestedDueDate').min=todayLocal;
 function safe(v){return String(v||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function drawCategories(){ $('categories').innerHTML=categories.map((c,i)=>'<button class="category" type="button" data-category="'+i+'"><strong>'+safe(c.name)+'</strong><small>'+(c.sub.length?safe(c.sub.join(' · ')):'Describe the work you need')+'</small></button>').join('');document.querySelectorAll('[data-category]').forEach(button=>button.onclick=()=>chooseCategory(Number(button.dataset.category)))}
 function chooseCategory(index){selectedCategory=categories[index];document.querySelectorAll('[data-category]').forEach((button,i)=>button.classList.toggle('selected',i===index));$('itemHeading').textContent=selectedCategory.name;$('typeField').classList.toggle('hidden',!selectedCategory.sub.length);$('itemType').innerHTML=selectedCategory.sub.map(x=>'<option>'+safe(x)+'</option>').join('');$('itemModel').value='';$('itemQuantity').value='';$('itemDescription').value='';$('itemBuilder').classList.remove('hidden');$('itemDescription').focus()}
