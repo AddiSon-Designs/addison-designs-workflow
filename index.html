@@ -780,7 +780,7 @@ function screenMeshChipList(entries,empty){return entries.length?entries.map(([m
 function renderScreenTally(){
  const counts=screenCountsFromJobs(),inventory=screenInventoryValues(),breakdown=screenJobBreakdown(),allJobs=new Map();
  for(const [mesh,entries] of breakdown)for(const [id,entry] of entries){const existing=allJobs.get(id)||{job:entry.job,count:0,meshes:new Map()};existing.count+=entry.count;existing.meshes.set(mesh,entry.count);allJobs.set(id,existing)}
- const meshes=[...new Set([...counts.keys(),...Object.keys(inventory)])].sort(screenMeshCompare);
+ const meshes=[...new Set([...counts.keys(),...Object.keys(inventory)])].filter(mesh=>mesh!=='Not specified').sort(screenMeshCompare);
  const rows=meshes.map(mesh=>{const jobs=counts.get(mesh)||0,onHand=Math.max(0,Number(inventory[mesh]||0)),make=Math.max(0,jobs+2-onHand);return{mesh,jobs,onHand,make}});
  const totals=rows.reduce((sum,row)=>({jobs:sum.jobs+row.jobs,onHand:sum.onHand+row.onHand,make:sum.make+row.make}),{jobs:0,onHand:0,make:0});
  const rowHTML=rows.map(row=>'<div class="screen-mesh-row'+(row.onHand<row.jobs?' screen-stock-shortage-row':'')+'"><strong>'+esc(row.mesh)+'</strong>'+screenJobQuantity(row.jobs,row.mesh,breakdown.get(row.mesh)||new Map())+'<span'+(row.onHand<row.jobs?' class="screen-stock-shortage" title="Not enough screens on hand for these jobs"':'')+'>'+row.onHand+'</span><span'+(row.onHand>=row.jobs&&row.make>0?' class="screen-make-needed" title="Make screens to replenish the buffer"':'')+'>'+row.make+'</span></div>').join('');
