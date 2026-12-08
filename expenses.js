@@ -64,7 +64,7 @@ async function persistSharedExpenses(expenses,{mergeWithCurrent=false}={}){
  const storedExpenses=Array.isArray(existing?.custom_fields?.expenses)?existing.custom_fields.expenses:[],savedExpenses=mergeWithCurrent?(()=>{const merged=new Map(storedExpenses.map(row=>[row.id,row]));expenses.forEach(row=>{if(!merged.has(row.id))merged.set(row.id,row)});return[...merged.values()]})():expenses;
  const fields={...(existing?.custom_fields||{}),appRecord:'screen_inventory_v1',screenInventory:existing?.custom_fields?.screenInventory||data.screenInventory||{},manufacturerOptions:existing?.custom_fields?.manufacturerOptions||data.manufacturerOptions||{apparel:[],cap:[]},customers:existing?.custom_fields?.customers||data.customers||[],expenses:savedExpenses};
  const payload={id,organization_id:profile.organization_id,board_id:board.id,stage_id:stage.id,sort_order:999999,title:'Shop screen inventory',customer:'',quantity:'0',garment:'',due_date:null,scheduled_date:null,production_area:'Shop Work',estimated_hours:1,ink_type:'',cap_decoration:'',leather_patch_color:'',thread_color:'',artwork_required:false,screen_setup:{front:[],back:[],combine:false},notes:'',invoice_status:'Not invoiced',custom_fields:fields,source_job_id:null,child_type:null,is_linked:false,mockup_path:null,created_by:authSession.user.id,updated_by:authSession.user.id};
- const {error}=await supabaseClient.from('jobs').upsert([payload],{onConflict:'id'});if(error)throw error;screenInventoryRecordId=id;
+ const {error}=await supabaseClient.from('jobs').upsert([payload],{onConflict:'id'});if(error)throw error;screenInventoryRecordId=id;return savedExpenses;
 }
 async function saveExpense(event,existing,selectedJobId=''){
  event.preventDefault();if(expenseBusy)return;
