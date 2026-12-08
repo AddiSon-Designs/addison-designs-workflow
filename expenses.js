@@ -1,4 +1,4 @@
-const expenseCategories=['Apparel / blanks','Caps','Equipment','Shipping','Shop supplies','Software / services','Utilities','Other'];
+const expenseCategories=['Payroll','Taxes','Apparel','Building','Embroidery machine','Consumables','Other'];
 let expenseBusy=false;
 function expenseMoney(value){return new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(Number(value)||0)}
 function expenseJobLabel(job){const order=job?.custom?.addisonOrder?.orderNumber||job?.custom?.addisonOrder?.orderId||job?.orderNumber||'';return [job?.customer||job?.title||'Job',order?'Order '+order:'',job?.board||''].filter(Boolean).join(' · ')}
