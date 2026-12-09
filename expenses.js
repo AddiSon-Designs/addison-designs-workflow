@@ -16,25 +16,103 @@ function renderJobExpensesSummary(root,job,orderLines,createSection){
 }
 function normalizedCatalogText(value){return String(value||'').toLowerCase().replace(/[^a-z0-9]/g,'')}
 function normalizedCatalogSize(value){const size=normalizedCatalogText(value);return ({xxl:'2xl','2x':'2xl',xxxl:'3xl','3x':'3xl',xxxxl:'4xl','4x':'4xl',xxxxxl:'5xl','5x':'5xl'})[size]||size}
+function catalogMoney(value){
+ if(value==null||String(value).trim()==='')return NaN;
+ const amount=Number(String(value).replace(/[$,\\s]/g,''));
+ return Number.isFinite(amount)&&amount>=0?amount:NaN
+}
+function catalogQuantityForSku(job,item,sku,skuColors){
+ const colorRows=Array.isArray(item.colors)?item.colors:[],sizeRows=Array.isArray(item.sizes)?item.sizes:[];
+ if(item.kind==='cap'){
+  const target=normalizedCatalogText(sku.color),match=colorRows.find(row=>normalizedCatalogText(row.color)===target);
+  return Number((match||(!target&&colorRows.length===1?colorRows[0]:null))?.quantity)||0
+ }
+ if(item.kind==='apparel'){
+  const itemColor=normalizedCatalogText(item.color),skuColor=normalizedCatalogText(sku.color);
+  if(itemColor&&skuColor&&itemColor!==skuColor&&skuColors.size>1)return 0;
+  const target=normalizedCatalogSize(sku.size);
+  return sizeRows.filter(row=>normalizedCatalogSize(row.size)===target).reduce((sum,row)=>sum+(Number(row.quantity)||0),0)
+ }
+ return Number(item.quantity||job?.quantity)||0
+}
 function autoJobExpenseAmount(job,item){
  const selected=item?.ssCatalog?.selectedSkus||[];if(!selected.length)return 0;
  const colors=item.colors||[],sizes=item.sizes||[];let total=0;
  const skuColors=new Set(selected.map(sku=>normalizedCatalogText(sku.color)).filter(Boolean));
  selected.forEach(sku=>{
-  const rawUnit=sku.wholesaleCost??sku.customerPrice??sku.cost;if(rawUnit==null||String(rawUnit).trim()==='')return;const unit=Number(rawUnit);if(!Number.isFinite(unit)||unit<0)return;
-  let qty=0;
-  if(item.kind==='cap'){
-   const target=normalizedCatalogText(sku.color),color=colors.find(row=>normalizedCatalogText(row.color)===target);
-   qty=Number((color||(!target||colors.length===1?colors[0]:null))?.quantity)||0
-  }else if(item.kind==='apparel'){
-   const targetColor=normalizedCatalogText(item.color),skuColor=normalizedCatalogText(sku.color);
-   if(targetColor&&skuColor&&targetColor!==skuColor&&skuColors.size>1)return;
-   const targetSize=normalizedCatalogSize(sku.size);
-   qty=sizes.filter(row=>normalizedCatalogSize(row.size)===targetSize).reduce((sum,row)=>sum+(Number(row.quantity)||0),0)
-  }else qty=Number(item.quantity||job.quantity)||0;
-  total+=unit*qty
+  const unit=catalogMoney(sku.wholesaleCost??sku.customerPrice??sku.cost);if(!Number.isFinite(unit))return;
+  total+=unit*catalogQuantityForSku(job,item,sku,skuColors)
  });
  return Math.round(total*100)/100
+}
+function catalogItemExpenseAmount(job,item,products){
+ const list=Array.isArray(products)?products:[],meta=item?.ssCatalog||{},selected=meta.selectedSkus||[];
+ const unit=product=>catalogMoney(product?.wholesaleCost??product?.customerPrice??product?.cost);
+ const bySku=new Map(list.map(product=>[String(product.sku||'').trim().toLowerCase(),product]));
+ const colors=Array.isArray(item.colors)?item.colors:[],sizes=Array.isArray(item.sizes)?item.sizes:[];
+ let total=0;
+ if(selected.length){
+  const selectedColors=new Set(selected.map(row=>normalizedCatalogText(row.color)).filter(Boolean));
+  selected.forEach(row=>{
+   const product=bySku.get(String(row.sku||'').trim().toLowerCase()),cost=Number.isFinite(unit(product))?unit(product):catalogMoney(row.wholesaleCost??row.customerPrice??row.cost);
+   if(!Number.isFinite(cost))return;
+   total+=cost*catalogQuantityForSku(job,item,row,selectedColors)
+  });
+ }else if(item.kind==='cap'){
+  const capSize=normalizedCatalogSize(item.capSize||'');
+  colors.forEach(colorRow=>{
+   const targetColor=normalizedCatalogText(colorRow.color),qty=Number(colorRow.quantity)||0;
+   if(!targetColor||qty<=0)return;
+   let matches=list.filter(product=>normalizedCatalogText(product.colorName)===targetColor);
+   if(capSize)matches=matches.filter(product=>normalizedCatalogSize(product.sizeName)===capSize);
+   else if(matches.length>1){const osfm=matches.filter(product=>['osfm','osfa','one size','os'].includes(String(product.sizeName||'').toLowerCase()));if(osfm.length)matches=osfm}
+   if(matches.length===1&&Number.isFinite(unit(matches[0])))total+=unit(matches[0])*qty
+  })
+ }else if(item.kind==='apparel'){
+  const targetColor=normalizedCatalogText(item.color),colorNames=[...new Set(list.map(product=>normalizedCatalogText(product.colorName)).filter(Boolean))];
+  const colorIsUnique=!targetColor&&colorNames.length===1;
+  if(targetColor||colorIsUnique){
+   const wantedColor=targetColor||colorNames[0];
+   sizes.forEach(sizeRow=>{
+    const wantedSize=normalizedCatalogSize(sizeRow.size),qty=Number(sizeRow.quantity)||0;
+    if(!wantedSize||qty<=0)return;
+    const matches=list.filter(product=>normalizedCatalogText(product.colorName)===wantedColor&&normalizedCatalogSize(product.sizeName)===wantedSize);
+    if(matches.length===1&&Number.isFinite(unit(matches[0])))total+=unit(matches[0])*qty
+   })
+  }
+ }else{
+  const qty=Number(item.quantity||job?.quantity)||0,first=list.find(product=>Number.isFinite(unit(product)));
+  if(first)total=unit(first)*qty
+ }
+ return Math.round(total*100)/100
+}
+function catalogLookupDetails(item){
+ const meta=item?.ssCatalog||{},model=String(meta.partNumber||item?.model||'').trim();
+ const match=model.match(/\\b[A-Za-z0-9-]{2,20}\\b/g)||[];
+ const partNumber=String(meta.partNumber||match.find(value=>/\\d/.test(value))||'').trim();
+ if(!/^[A-Za-z0-9-]{2,20}$/.test(partNumber))return null;
+ const brandName=String(meta.brandName||item?.manufacturer||'').trim();
+ let catalog=meta.catalog;
+ if(!catalog)catalog=item?.kind==='cap'&&/richardson/i.test(brandName)?'richardson-cap':'apparel';
+ if(!['apparel','richardson-cap'].includes(catalog))return null;
+ return {catalog,brandName,partNumber}
+}
+const customerExpenseCatalogCache=new Map();
+async function resolveCustomerItemCost(job,item,priorRow,{existingOnly=false}={}){
+ const stored=autoJobExpenseAmount(job,item);if(stored>0)return {amount:stored,lookedUp:false};
+ if(existingOnly&&priorRow?.catalogLookupAt&&Date.now()-Date.parse(priorRow.catalogLookupAt)<30*24*60*60*1000)return {amount:0,lookedUp:false};
+ const lookup=catalogLookupDetails(item);
+ if(!lookup||typeof ssCatalogRequest!=='function')return {amount:0,lookedUp:false};
+ const cacheKey=[lookup.catalog,lookup.brandName.toLowerCase(),lookup.partNumber.toLowerCase()].join('|');
+ try{
+  let request=customerExpenseCatalogCache.get(cacheKey);
+  if(!request){request=ssCatalogRequest({action:'products',catalog:lookup.catalog,brandName:lookup.brandName,partNumber:lookup.partNumber}).then(result=>Array.isArray(result.products)?result.products:[]);customerExpenseCatalogCache.set(cacheKey,request)}
+  const products=await request,amount=catalogItemExpenseAmount(job,item,products);
+  return {amount,lookedUp:true}
+ }catch(error){
+  console.warn('S&S cost lookup for customer expense failed',error);
+  return {amount:0,lookedUp:true}
+ }
 }
 function orderExpenseKey(job){return job?.custom?.addisonOrder?.orderId||'job:'+job?.id}
 function autoExpenseRowsForJobs(jobs,rows){
@@ -52,7 +130,13 @@ async function ensureCustomerJobExpenses(jobsToCreate,{existingOnly=false}={}){
   const existingCanonical=rows.find(row=>row.id===canonicalId&&row.autoGenerated);
   const priorRows=existingCanonical?[existingCanonical]:oldRows;
   if(!priorRows.length&&!existingOnly&&rows.some(row=>row.id===canonicalId))continue;
-  const total=jobs.reduce((sum,job)=>sum+autoJobExpenseAmount(job,job.custom.addisonOrder.item),0);
+  let total=0,catalogLookupAt=existingCanonical?.catalogLookupAt||priorRows.find(row=>row.catalogLookupAt)?.catalogLookupAt||'';
+  for(const job of jobs){
+   const item=job.custom.addisonOrder.item,prior=priorRows.find(row=>row.jobId===job.id)||existingCanonical;
+   const resolved=await resolveCustomerItemCost(job,item,prior,{existingOnly});
+   total+=resolved.amount;if(resolved.lookedUp)catalogLookupAt=new Date().toISOString()
+  }
+  total=Math.round(total*100)/100;
   const editedAmounts=priorRows.filter(row=>row.amountEdited||((Number(row.amount)||0)>0&&row.createdAt&&row.updatedAt&&row.createdAt!==row.updatedAt));
   const amount=editedAmounts.length?editedAmounts.reduce((sum,row)=>sum+(Number(row.amount)||0),0):total;
   const meta=jobs[0].custom.addisonOrder,items=jobs.map(job=>job.custom.addisonOrder.item),hasCatalogCost=total>0;
@@ -61,7 +145,7 @@ async function ensureCustomerJobExpenses(jobsToCreate,{existingOnly=false}={}){
   const supplier=items.find(item=>item.ssCatalog?.supplier)?.ssCatalog?.supplier||'S&S';
   const orderLabel=[meta.customer||jobs[0].customer||'Customer',meta.orderNumber?'Order '+meta.orderNumber:''].filter(Boolean).join(' · ');
   const old=existingCanonical||priorRows[0]||{};
-  const row={...old,id:canonicalId,expenseDate:old.expenseDate||meta.orderDate||dateISO(new Date()),vendor:oldVendor||(hasCatalogCost?supplier:'Supplier not entered'),category:oldCategory||(items.every(item=>item.kind==='apparel'||item.kind==='cap')||jobs.every(job=>['Screen Print','DTF','Caps Pressed','Embroidery'].includes(job.board))?'Apparel':'Consumables'),amount,jobId:jobs[0].id,jobIds:jobs.map(job=>job.id),orderId:orderId||undefined,jobLabel:orderLabel||expenseJobLabel(jobs[0]),receiptUrl:old.receiptUrl||'',notes:old.notes&&old.notes!=='Auto-created from the customer job; enter the supplier and actual cost.'?old.notes:(hasCatalogCost?'Auto-created from S&S catalog costs across this order; review against the supplier invoice.':'Auto-created from the customer order; enter the supplier and actual cost.'),autoGenerated:true,amountEdited:editedAmounts.length>0||!!old.amountEdited,createdAt:old.createdAt||new Date().toISOString(),updatedAt:new Date().toISOString(),createdBy:old.createdBy||authSession?.user?.id||'',updatedBy:authSession?.user?.id||''};
+  const row={...old,id:canonicalId,expenseDate:old.expenseDate||meta.orderDate||dateISO(new Date()),vendor:oldVendor||(hasCatalogCost?supplier:'Supplier not entered'),category:oldCategory||(items.every(item=>item.kind==='apparel'||item.kind==='cap')||jobs.every(job=>['Screen Print','DTF','Caps Pressed','Embroidery'].includes(job.board))?'Apparel':'Consumables'),amount,jobId:jobs[0].id,jobIds:jobs.map(job=>job.id),orderId:orderId||undefined,jobLabel:orderLabel||expenseJobLabel(jobs[0]),receiptUrl:old.receiptUrl||'',notes:old.notes&&old.notes!=='Auto-created from the customer job; enter the supplier and actual cost.'?old.notes:(hasCatalogCost?'Auto-created from S&S catalog costs across this order; review against the supplier invoice.':'Auto-created from the customer order; enter the supplier and actual cost.'),autoGenerated:true,amountEdited:editedAmounts.length>0||!!old.amountEdited,createdAt:old.createdAt||new Date().toISOString(),updatedAt:new Date().toISOString(),createdBy:old.createdBy||authSession?.user?.id||'',updatedBy:authSession?.user?.id||'',catalogLookupAt:catalogLookupAt||undefined};
   const stale=oldRows.filter(item=>item.id!==canonicalId);
   stale.forEach(item=>removeIds.add(item.id));
   const changed=!existingCanonical||stale.length||JSON.stringify({...existingCanonical,updatedAt:''})!==JSON.stringify({...row,updatedAt:''});
@@ -90,14 +174,16 @@ function renderExpenses(){
  const months=[...groups.keys()].sort((a,b)=>b.localeCompare(a)),monthLabel=key=>key==='unknown'?'Date not recorded':new Date(key+'-01T12:00:00').toLocaleDateString(undefined,{month:'long',year:'numeric'});
  const money=list=>expenseMoney(list.reduce((sum,row)=>sum+(Number(row.amount)||0),0));
  const renderMonth=(key,items)=>'<details class="history-month expense-month" data-month="'+esc(key)+'"><summary class="history-month-heading">'+esc(monthLabel(key))+' <span>'+items.length+' expense'+(items.length===1?'':'s')+' · '+money(items)+'</span></summary><div class="expense-table-wrap"><table class="completed-table expense-table"><thead><tr><th>Date</th><th>Vendor</th><th>Category</th><th>Customer / job</th><th>Amount</th><th>Receipt</th><th></th></tr></thead><tbody>'+items.map(row=>{const job=jobs.get(row.jobId);return '<tr><td>'+esc(row.expenseDate?fmtDate(row.expenseDate):'—')+'</td><td><strong>'+esc(row.vendor||'—')+'</strong>'+(row.notes?'<div class="expense-note">'+esc(row.notes)+'</div>':'')+'</td><td>'+esc(row.category||'Other')+'</td><td>'+esc(row.jobLabel|| (job?expenseJobLabel(job):'—'))+'</td><td>'+expenseMoney(row.amount)+'</td><td>'+(row.receiptUrl?'<a class="expense-receipt" href="'+esc(row.receiptUrl)+'" target="_blank" rel="noopener noreferrer">View</a>':'—')+'</td><td><div class="expense-actions"><button class="btn" type="button" data-expense-edit="'+esc(row.id)+'">Edit</button><button class="btn expense-delete" type="button" data-expense-delete="'+esc(row.id)+'">Delete</button></div></td></tr>'}).join('')+'</tbody></table></div></details>';
- root.innerHTML='<div class="expense-toolbar"><strong>'+yearRows.length+' expense'+(yearRows.length===1?'':'s')+'</strong><label for="expenseYearSelect">Year</label><select id="expenseYearSelect" class="history-year">'+years.map(year=>'<option value="'+year+'" '+(year===selectedYear?'selected':'')+'>'+year+'</option>').join('')+'</select><button type="button" class="btn" id="expenseRefresh">Refresh</button></div>'+(expenseBusy?'<div class="completed-empty">Saving expense…</div>':'')+(months.length?months.map(key=>renderMonth(key,groups.get(key))).join(''):'<div class="completed-empty">No expenses for '+selectedYear+'.</div>');
+ const yearTotal=money(yearRows);
+ const vendors=[...new Map(rows.map(row=>String(row.vendor||'').trim()).filter(value=>value&&value.toLowerCase()!=='supplier not entered').map(value=>[value.toLowerCase(),value])).values()].sort((a,b)=>a.localeCompare(b));
+ root.innerHTML='<datalist id="expenseVendorSuggestions">'+vendors.map(value=>'<option value="'+esc(value)+'"></option>').join('')+'</datalist><div class="expense-toolbar"><strong>'+yearRows.length+' expense'+(yearRows.length===1?'':'s')+' · '+yearTotal+' total</strong><label for="expenseYearSelect">Year</label><select id="expenseYearSelect" class="history-year">'+years.map(year=>'<option value="'+year+'" '+(year===selectedYear?'selected':'')+'>'+year+'</option>').join('')+'</select><button type="button" class="btn" id="expenseRefresh">Refresh</button></div>'+(expenseBusy?'<div class="completed-empty">Saving expense…</div>':'')+(months.length?months.map(key=>renderMonth(key,groups.get(key))).join(''):'<div class="completed-empty">No expenses for '+selectedYear+'.</div>');
  $('expenseYearSelect').onchange=renderExpenses;$('expenseRefresh').onclick=()=>refreshCloudJobs();
  root.querySelectorAll('[data-expense-edit]').forEach(button=>button.onclick=()=>openExpenseForm(rows.find(row=>row.id===button.dataset.expenseEdit)));
  root.querySelectorAll('[data-expense-delete]').forEach(button=>button.onclick=()=>deleteExpense(button.dataset.expenseDelete));
 }
 function openExpenseForm(expense,jobId){
  const current=expense||{},selectedJobId=jobId||current.jobId||'',categories=[...new Set(expenseCategories.concat(current.category?[current.category]:[]))];
- $('modalRoot').innerHTML='<div class="modal-backdrop" id="expenseBackdrop"><div class="modal expense-modal" role="dialog" aria-modal="true" aria-labelledby="expenseFormTitle"><form id="expenseForm"><div class="modalhead"><div><h2 id="expenseFormTitle">'+(expense?'Edit expense':'Add expense')+'</h2><div class="hint">Saved to the shared shop expense list</div></div><button type="button" class="close" id="expenseClose" aria-label="Close">×</button></div><div class="expense-form-grid"><label>Date<input name="expenseDate" type="date" required value="'+esc(current.expenseDate||dateISO(new Date()))+'"></label><label>Vendor<input name="vendor" required maxlength="120" placeholder="Store or supplier" value="'+esc(current.vendor||'')+'"></label><label>Category<select name="category" required><option value="" disabled '+(current.category?'':'selected')+'>Choose a category</option>'+categories.map(value=>'<option value="'+esc(value)+'" '+(current.category===value?'selected':'')+'>'+esc(value)+'</option>').join('')+'</select></label><label>Amount<input name="amount" type="number" min="'+(current.autoGenerated?'0':'0.01')+'" step="0.01" inputmode="decimal" required placeholder="0.00" value="'+(current.amount==null?'':esc(current.amount))+'"></label><label class="expense-receipt-field">Receipt link (optional)<input name="receiptUrl" type="url" placeholder="Paste a link to the receipt" value="'+esc(current.receiptUrl||'')+'"></label><label class="expense-notes-field">Notes<textarea name="notes" rows="3" maxlength="1000" placeholder="What was purchased or why">'+esc(current.notes||'')+'</textarea></label></div><div class="modalfoot"><button type="button" class="btn" id="expenseCancel">Cancel</button><div class="footright"><button type="submit" class="btn primary" id="expenseSave">'+(expense?'Save changes':'Save expense')+'</button></div></div></form></div></div>';
+ $('modalRoot').innerHTML='<div class="modal-backdrop" id="expenseBackdrop"><div class="modal expense-modal" role="dialog" aria-modal="true" aria-labelledby="expenseFormTitle"><form id="expenseForm"><div class="modalhead"><div><h2 id="expenseFormTitle">'+(expense?'Edit expense':'Add expense')+'</h2><div class="hint">Saved to the shared shop expense list</div></div><button type="button" class="close" id="expenseClose" aria-label="Close">×</button></div><div class="expense-form-grid"><label>Date<input name="expenseDate" type="date" required value="'+esc(current.expenseDate||dateISO(new Date()))+'"></label><label>Vendor<input name="vendor" list="expenseVendorSuggestions" required maxlength="120" placeholder="Store or supplier" value="'+esc(current.vendor||'')+'"></label><label>Category<select name="category" required><option value="" disabled '+(current.category?'':'selected')+'>Choose a category</option>'+categories.map(value=>'<option value="'+esc(value)+'" '+(current.category===value?'selected':'')+'>'+esc(value)+'</option>').join('')+'</select></label><label>Amount<input name="amount" type="number" min="'+(current.autoGenerated?'0':'0.01')+'" step="0.01" inputmode="decimal" required placeholder="0.00" value="'+(current.amount==null?'':esc(current.amount))+'"></label><label class="expense-receipt-field">Receipt link (optional)<input name="receiptUrl" type="url" placeholder="Paste a link to the receipt" value="'+esc(current.receiptUrl||'')+'"></label><label class="expense-notes-field">Notes<textarea name="notes" rows="3" maxlength="1000" placeholder="What was purchased or why">'+esc(current.notes||'')+'</textarea></label></div><div class="modalfoot"><button type="button" class="btn" id="expenseCancel">Cancel</button><div class="footright"><button type="submit" class="btn primary" id="expenseSave">'+(expense?'Save changes':'Save expense')+'</button></div></div></form></div></div>';
  const close=()=>closeModal();$('expenseClose').onclick=close;$('expenseCancel').onclick=close;$('expenseBackdrop').onclick=event=>{if(event.target.id==='expenseBackdrop')close()};
  $('expenseForm').onsubmit=event=>saveExpense(event,expense,selectedJobId);
  $('expenseForm').elements.vendor.focus();
