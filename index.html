@@ -160,7 +160,7 @@ window.supabaseReady=Promise.resolve(true);
  .invoice-footer .invoice-payment-controls .btn{width:auto;min-width:76px;max-width:135px;height:auto;min-height:44px}
  .invoice-footer .invoice-payment-controls select{font-size:16px}
 }
-</style><link rel="stylesheet" href="expenses.css?v=20261209a">
+</style><link rel="stylesheet" href="expenses.css?v=20261209b">
 </head>
 <body>
 <div class="auth-gate" id="authGate"><div class="auth-card"><div class="auth-brand"><div class="logo"><img src="brand-icon-192-20261013-v2.png" alt="AddiSon Designs logo"></div><div><strong>AddiSon Designs</strong><div class="hint">Shop workflow</div></div></div><h1>Welcome back</h1><p>Sign in to see the shared shop boards.</p><p class="hint">AddiSon Designs Invoice Auto supports shop orders, invoice emails, and PDF archiving to an authorized Google Drive account.</p><p class="hint"><a href="privacy.html">Privacy policy</a> · <a href="terms.html">Terms of use</a></p><form class="auth-form" id="authForm"><label>Email<input id="authEmail" type="email" autocomplete="username" required></label><label>Password<input id="authPassword" type="password" autocomplete="current-password" required></label><button class="btn primary auth-submit" id="authSubmit" type="submit">Sign in</button><div class="auth-message" id="authMessage" role="status"></div></form><a class="btn auth-customer-link" href="customer-order.html">Customer Login</a><script>document.getElementById('authForm').addEventListener('submit',event=>{if(!window.addisonAuthReady){event.preventDefault();document.getElementById('authMessage').textContent='Secure sign-in is still starting. Reload this page to try again.'}})</script><div class="auth-foot">Your account needs an AddiSon Designs profile to access the boards.</div></div></div>
@@ -1960,5 +1960,5 @@ function bindSSCatalogLookup(kind){
 
 </script>
 <script src="vendor/html2pdf.bundle.min.js"></script>
-<script src="expenses.js?v=20261209a"></script><script src="invoice-export.js"></script>
+<script src="expenses.js?v=20261209b"></script><script src="invoice-export.js"></script>
 </body></html>
