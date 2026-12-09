@@ -15,7 +15,7 @@ function renderJobExpensesSummary(root,job,orderLines,createSection){
  section.appendChild(list)
 }
 function normalizedCatalogText(value){return String(value||'').toLowerCase().replace(/[^a-z0-9]/g,'')}
-function normalizedCatalogSize(value){const size=normalizedCatalogText(value);return ({xxl:'2xl',2x:'2xl',xxxl:'3xl',3x:'3xl',xxxxl:'4xl',4x:'4xl',xxxxxl:'5xl',5x:'5xl'})[size]||size}
+function normalizedCatalogSize(value){const size=normalizedCatalogText(value);return ({xxl:'2xl','2x':'2xl',xxxl:'3xl','3x':'3xl',xxxxl:'4xl','4x':'4xl',xxxxxl:'5xl','5x':'5xl'})[size]||size}
 function autoJobExpenseAmount(job,item){
  const selected=item?.ssCatalog?.selectedSkus||[];if(!selected.length)return 0;
  const colors=item.colors||[],sizes=item.sizes||[];let total=0;
