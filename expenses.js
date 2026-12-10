@@ -1,9 +1,38 @@
+
+let expenseReportTimer=null,expenseReportBusy=false,expenseReportAgain=false,expenseReportError='';
+async function syncExpenseReport(){
+ if(expenseReportBusy){expenseReportAgain=true;return}
+ if(!remoteReady||profile?.role!=='admin')return;
+ expenseReportBusy=true;
+ try{await paymentReportRequest('sync_expenses');expenseReportError='';}
+ catch(error){expenseReportError=error.message||'Expense spreadsheet sync needs a retry';console.warn('Expense report sync failed',error);}
+ finally{expenseReportBusy=false;if(currentBoard==='Expenses')renderExpenses();if(expenseReportAgain){expenseReportAgain=false;queueExpenseReport()}}
+}
+function queueExpenseReport(){clearTimeout(expenseReportTimer);expenseReportTimer=setTimeout(syncExpenseReport,700)}
+async function persistSharedExpenses(next,options={}){
+ if(!remoteReady||!authSession||profile?.role!=='admin')throw new Error('Sign in as administrator to save expenses.');
+ await ensureFreshCloudSession();
+ const id=screenInventoryRecordId||screenInventoryJobId(profile.organization_id),before=new Map((data.expenses||[]).map(row=>[row.id,row])),incoming=new Map(next.map(row=>[row.id,row]));
+ const remove=new Set(options.removeIds||[]);if(!options.mergeWithCurrent)for(const key of before.keys())if(!incoming.has(key))remove.add(key);
+ const changed=next.filter(row=>!before.has(row.id)||JSON.stringify(before.get(row.id))!==JSON.stringify(row));
+ for(let attempt=0;attempt<3;attempt++){
+  const read=await supabaseClient.from('jobs').select('id,custom_fields,updated_at').eq('id',id).eq('organization_id',profile.organization_id).single();
+  if(read.error)throw read.error;
+  const current=read.data,rows=new Map((current.custom_fields?.expenses||[]).filter(row=>!remove.has(row.id)).map(row=>[row.id,row]));
+  changed.forEach(row=>rows.set(row.id,row));const saved=[...rows.values()];
+  const write=await supabaseClient.from('jobs').update({custom_fields:{...current.custom_fields,expenses:saved},updated_by:authSession.user.id}).eq('id',id).eq('organization_id',profile.organization_id).eq('updated_at',current.updated_at).select('id');
+  if(write.error)throw write.error;
+  if(write.data?.length){queueExpenseReport();return saved}
+ }
+ throw new Error('Expenses changed on another device. Refresh and retry.');
+}
+
 const expenseCategories=['Payroll','Taxes','Apparel','Building','Embroidery machine','Consumables','Licenses','Equipment','Utilities','Subscriptions'];
 let expenseBusy=false;
 function expenseMoney(value){return new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(Number(value)||0)}
 function expenseJobLabel(job){const meta=job?.custom?.addisonOrder||{},order=meta.orderNumber||meta.orderId||job?.orderNumber||'',item=meta.item?.title||meta.item?.typeLabel||job?.title||job?.garment||job?.board||'Job';return [job?.customer||'Job',order?'Order '+order:'',item].filter(Boolean).join(' · ')}
 function expenseJobs(){return (data.jobs||[]).filter(job=>!job.sourceJobId).slice().sort((a,b)=>expenseJobLabel(a).localeCompare(expenseJobLabel(b)))}
-function openExpenses(){currentBoard='Expenses';view='board';closeMobileNav();render();if(remoteReady)refreshCloudJobs().then(()=>{if(currentBoard==='Expenses')return consolidateExistingAutoOrderExpenses()}).then(()=>{if(currentBoard==='Expenses')render()}).catch(error=>console.warn('Could not consolidate existing order expenses',error))}
+function openExpenses(){queueExpenseReport();currentBoard='Expenses';view='board';closeMobileNav();render();if(remoteReady)refreshCloudJobs().then(()=>{if(currentBoard==='Expenses')return consolidateExistingAutoOrderExpenses()}).then(()=>{if(currentBoard==='Expenses')render()}).catch(error=>console.warn('Could not consolidate existing order expenses',error))}
 function renderJobExpensesSummary(root,job,orderLines,createSection){
  const lines=(orderLines||[job]).filter(line=>line&&!line.sourceJobId),jobIds=new Set(lines.map(line=>line.id)),orderId=lines[0]?.custom?.addisonOrder?.orderId,linked=(data.expenses||[]).filter(row=>jobIds.has(row.jobId)||(row.jobIds||[]).some(id=>jobIds.has(id))||(orderId&&row.orderId===orderId)).slice().sort((a,b)=>String(b.expenseDate||'').localeCompare(String(a.expenseDate||'')));
  const section=createSection('Expenses'),header=document.createElement('div');header.className='job-expense-header';
@@ -181,8 +210,9 @@ function renderExpenses(){
  const renderMonth=(key,items)=>'<details class="history-month expense-month" data-month="'+esc(key)+'"><summary class="history-month-heading">'+esc(monthLabel(key))+' <span>'+items.length+' expense'+(items.length===1?'':'s')+' · '+money(items)+'</span></summary><div class="expense-table-wrap"><table class="completed-table expense-table"><thead><tr><th>Date</th><th>Vendor</th><th>Category</th><th>Customer / job</th><th>Amount</th><th>Receipt</th><th></th></tr></thead><tbody>'+items.map(row=>{const job=jobs.get(row.jobId);return '<tr><td>'+esc(row.expenseDate?fmtDate(row.expenseDate):'—')+'</td><td><strong>'+esc(row.vendor||'—')+'</strong>'+(row.notes?'<div class="expense-note">'+esc(row.notes)+'</div>':'')+'</td><td>'+esc(row.category||'Other')+'</td><td>'+esc(row.jobLabel|| (job?expenseJobLabel(job):'—'))+'</td><td>'+expenseMoney(row.amount)+'</td><td>'+(row.receiptUrl?'<a class="expense-receipt" href="'+esc(row.receiptUrl)+'" target="_blank" rel="noopener noreferrer">View</a>':'—')+'</td><td><div class="expense-actions"><button class="btn" type="button" data-expense-edit="'+esc(row.id)+'">Edit</button><button class="btn expense-delete" type="button" data-expense-delete="'+esc(row.id)+'">Delete</button></div></td></tr>'}).join('')+'</tbody></table></div></details>';
  const yearTotal=money(yearRows);
  const vendors=[...new Map(rows.map(row=>String(row.vendor||'').trim()).filter(value=>value&&value.toLowerCase()!=='supplier not entered').map(value=>[value.toLowerCase(),value])).values()].sort((a,b)=>a.localeCompare(b));
- root.innerHTML='<datalist id="expenseVendorSuggestions">'+vendors.map(value=>'<option value="'+esc(value)+'"></option>').join('')+'</datalist><div class="expense-toolbar"><strong>'+yearRows.length+' expense'+(yearRows.length===1?'':'s')+' · '+yearTotal+' total</strong><label for="expenseYearSelect">Year</label><select id="expenseYearSelect" class="history-year">'+years.map(year=>'<option value="'+year+'" '+(year===selectedYear?'selected':'')+'>'+year+'</option>').join('')+'</select><button type="button" class="btn" id="expenseRefresh">Refresh</button></div>'+(expenseBusy?'<div class="completed-empty">Saving expense…</div>':'')+(months.length?months.map(key=>renderMonth(key,groups.get(key))).join(''):'<div class="completed-empty">No expenses for '+selectedYear+'.</div>');
- $('expenseYearSelect').onchange=renderExpenses;$('expenseRefresh').onclick=()=>refreshCloudJobs();
+ root.innerHTML='<datalist id="expenseVendorSuggestions">'+vendors.map(value=>'<option value="'+esc(value)+'"></option>').join('')+'</datalist><div class="expense-toolbar"><strong>'+yearRows.length+' expense'+(yearRows.length===1?'':'s')+' · '+yearTotal+' total</strong><label for="expenseYearSelect">Year</label><select id="expenseYearSelect" class="history-year">'+years.map(year=>'<option value="'+year+'" '+(year===selectedYear?'selected':'')+'>'+year+'</option>').join('')+'</select><button type="button" class="btn" id="expenseRefresh">Refresh</button></div>'+(expenseReportError?'<div class="completed-empty">Spreadsheet sync needs a retry: '+esc(expenseReportError)+' <button type="button" class="btn" id="expenseReportRetry">Retry spreadsheet sync</button></div>':'')+(expenseBusy?'<div class="completed-empty">Saving expense…</div>':'')+(months.length?months.map(key=>renderMonth(key,groups.get(key))).join(''):'<div class="completed-empty">No expenses for '+selectedYear+'.</div>');
+ if($('expenseReportRetry'))$('expenseReportRetry').onclick=syncExpenseReport;
+ $('expenseYearSelect').onchange=renderExpenses;$('expenseRefresh').onclick=async()=>{await refreshCloudJobs();await syncExpenseReport()};
  root.querySelectorAll('[data-expense-edit]').forEach(button=>button.onclick=()=>openExpenseForm(rows.find(row=>row.id===button.dataset.expenseEdit)));
  root.querySelectorAll('[data-expense-delete]').forEach(button=>button.onclick=()=>deleteExpense(button.dataset.expenseDelete));
 }
@@ -212,7 +242,7 @@ async function saveExpense(event,existing,selectedJobId=''){
  const row={...(existing||{}),id:existing?.id||crypto.randomUUID(),expenseDate:String(values.get('expenseDate')||dateISO(new Date())),vendor,category,amount,amountEdited:!!existing?.autoGenerated&&(!!existing.amountEdited||Number(existing.amount)!==amount),vendorEdited:!!existing?.autoGenerated&&(!!existing.vendorEdited||existing.vendor!==vendor),categoryEdited:!!existing?.autoGenerated&&(!!existing.categoryEdited||existing.category!==category),jobId,jobLabel:job?expenseJobLabel(job):(existing?.jobLabel||''),receiptUrl:String(values.get('receiptUrl')||'').trim(),notes:String(values.get('notes')||'').trim(),createdAt:existing?.createdAt||new Date().toISOString(),updatedAt:new Date().toISOString(),createdBy:existing?.createdBy||authSession.user.id,updatedBy:authSession.user.id};
  const previous=Array.isArray(data.expenses)?data.expenses.slice():[],next=existing?previous.map(item=>item.id===row.id?row:item):[row,...previous];
  expenseBusy=true;window.addisonExpenseSaveInProgress=true;button.disabled=true;button.textContent='Saving…';
- try{await persistSharedExpenses(next);data.expenses=next;closeModal();render();toast(existing?'Expense updated':'Expense saved to the shared shop')}
+ try{data.expenses=await persistSharedExpenses(next);closeModal();render();toast(existing?'Expense updated':'Expense saved to the shared shop')}
  catch(error){toast('Expense not saved: '+(error.message||'Please try again.'));button.disabled=false;button.textContent=existing?'Save changes':'Save expense'}
  finally{expenseBusy=false;window.addisonExpenseSaveInProgress=false}
 }
