@@ -9,24 +9,6 @@ async function syncExpenseReport(){
  finally{expenseReportBusy=false;if(currentBoard==='Expenses')renderExpenses();if(expenseReportAgain){expenseReportAgain=false;queueExpenseReport()}}
 }
 function queueExpenseReport(){clearTimeout(expenseReportTimer);expenseReportTimer=setTimeout(syncExpenseReport,700)}
-async function persistSharedExpenses(next,options={}){
- if(!remoteReady||!authSession||profile?.role!=='admin')throw new Error('Sign in as administrator to save expenses.');
- await ensureFreshCloudSession();
- const id=screenInventoryRecordId||screenInventoryJobId(profile.organization_id),before=new Map((data.expenses||[]).map(row=>[row.id,row])),incoming=new Map(next.map(row=>[row.id,row]));
- const remove=new Set(options.removeIds||[]);if(!options.mergeWithCurrent)for(const key of before.keys())if(!incoming.has(key))remove.add(key);
- const changed=next.filter(row=>!before.has(row.id)||JSON.stringify(before.get(row.id))!==JSON.stringify(row));
- for(let attempt=0;attempt<3;attempt++){
-  const read=await supabaseClient.from('jobs').select('id,custom_fields,updated_at').eq('id',id).eq('organization_id',profile.organization_id).single();
-  if(read.error)throw read.error;
-  const current=read.data,rows=new Map((current.custom_fields?.expenses||[]).filter(row=>!remove.has(row.id)).map(row=>[row.id,row]));
-  changed.forEach(row=>rows.set(row.id,row));const saved=[...rows.values()];
-  const write=await supabaseClient.from('jobs').update({custom_fields:{...current.custom_fields,expenses:saved},updated_by:authSession.user.id}).eq('id',id).eq('organization_id',profile.organization_id).eq('updated_at',current.updated_at).select('id');
-  if(write.error)throw write.error;
-  if(write.data?.length){queueExpenseReport();return saved}
- }
- throw new Error('Expenses changed on another device. Refresh and retry.');
-}
-
 const expenseCategories=['Payroll','Taxes','Apparel','Building','Embroidery machine','Consumables','Licenses','Equipment','Utilities','Subscriptions'];
 let expenseBusy=false;
 function expenseMoney(value){return new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(Number(value)||0)}
@@ -232,7 +214,7 @@ async function persistSharedExpenses(expenses,{mergeWithCurrent=false,removeIds=
  const storedExpenses=Array.isArray(existing?.custom_fields?.expenses)?existing.custom_fields.expenses:[],removed=new Set(removeIds),savedExpenses=mergeWithCurrent?(()=>{const merged=new Map(storedExpenses.filter(row=>!removed.has(row.id)).map(row=>[row.id,row]));expenses.forEach(row=>merged.set(row.id,row));return[...merged.values()]})():expenses;
  const fields={...(existing?.custom_fields||{}),appRecord:'screen_inventory_v1',screenInventory:existing?.custom_fields?.screenInventory||data.screenInventory||{},manufacturerOptions:existing?.custom_fields?.manufacturerOptions||data.manufacturerOptions||{apparel:[],cap:[]},customers:existing?.custom_fields?.customers||data.customers||[],expenses:savedExpenses};
  const payload={id,organization_id:profile.organization_id,board_id:board.id,stage_id:stage.id,sort_order:999999,title:'Shop screen inventory',customer:'',quantity:'0',garment:'',due_date:null,scheduled_date:null,production_area:'Shop Work',estimated_hours:1,ink_type:'',cap_decoration:'',leather_patch_color:'',thread_color:'',artwork_required:false,screen_setup:{front:[],back:[],combine:false},notes:'',invoice_status:'Not invoiced',custom_fields:fields,source_job_id:null,child_type:null,is_linked:false,mockup_path:null,created_by:authSession.user.id,updated_by:authSession.user.id};
- const {error}=await supabaseClient.from('jobs').upsert([payload],{onConflict:'id'});if(error)throw error;screenInventoryRecordId=id;return savedExpenses;
+ const {error}=await supabaseClient.from('jobs').upsert([payload],{onConflict:'id'});if(error)throw error;screenInventoryRecordId=id;queueExpenseReport();return savedExpenses;
 }
 async function saveExpense(event,existing,selectedJobId=''){
  event.preventDefault();if(expenseBusy)return;
