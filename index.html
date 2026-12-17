@@ -1815,9 +1815,9 @@ function paymentControlsHTML(invoice){
 }
 
 async function selectedPocInvoiceEmail(orderId,invoice,meta={}){const primary=orderJobs(orderId)[0],resolvedMeta=primary?.custom?.addisonOrder||meta||{},customerName=resolvedMeta.customer||invoice?.customer||primary?.customer||'',contacts=orderContactsForCustomer(customerName),selected=contacts.find(contact=>resolvedMeta.contactId&&contact.id===resolvedMeta.contactId)||contacts.find(contact=>contact.name===resolvedMeta.contact&&contact.email===resolvedMeta.email);return String(selected?.invoiceEmail||defaultInvoiceEmailForCustomer(customerName)||invoice?.invoiceEmail||resolvedMeta.invoiceEmail||invoice?.email||resolvedMeta.email||'').trim()}
-function openInvoice(orderId){
+async function openInvoice(orderId){
  const group=orderJobs(orderId);let invoice=group.map(invoiceForJob).find(Boolean);if(invoice)invoice=repairInvoiceInkFees(orderId,group,invoice);if(!invoice&&group.length&&group.every(isDone)){try{invoice=await maybeCreateInvoice(group[0])}catch(error){toast('Invoice number setup is needed in the shared database before this invoice can be created.');return}}if(!invoice){toast('Finish all production items in this order to prepare its invoice.');return}
- const invoiceMeta=group[0]?.custom?.addisonOrder||{},invoiceRecipient=selectedPocInvoiceEmail(orderId,invoice,invoiceMeta);if(invoiceRecipient){invoice.email=invoiceRecipient;invoice.invoiceEmail=invoiceRecipient}
+ const invoiceMeta=group[0]?.custom?.addisonOrder||{},invoiceRecipient=await selectedPocInvoiceEmail(orderId,invoice,invoiceMeta);if(invoiceRecipient){invoice.email=invoiceRecipient;invoice.invoiceEmail=invoiceRecipient}
  const fmt=n=>'$'+Number(n||0).toFixed(2);
  const lineRows=(invoice.lines||[]).map(line=>"<tr><td><strong>"+esc(line.description)+"</strong><div class=\"hint\">"+esc(line.detail||'')+"</div>"+(line.sizes?"<div class=\"hint\">Sizes: "+esc(line.sizes)+"</div>":"")+"</td><td>"+esc(line.quantity)+"</td><td>"+(line.unitPrice===null?'—':fmt(line.unitPrice))+"</td><td>"+fmt(line.amount)+"</td></tr>").join('');
  const archiveStatus=invoice.driveArchive?(invoice.driveArchive.saved?'Invoice PDF saved to Google Drive.':'PDF not saved to Google Drive. '+(invoice.driveArchive.error||'Retry saving the PDF.')):'';
