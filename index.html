@@ -480,7 +480,7 @@ function laserProcessStatusItems(j,group=[j]){
  if(j.board!=='Laser')return [];
  if(j.childType==='cap-process'&&j.sourceJobId){
   const parents=[...new Set(group.filter(child=>child.board==='Laser'&&child.childType==='cap-process'&&child.sourceJobId).map(child=>data.jobs.find(parent=>parent.id===child.sourceJobId)).filter(parent=>parent?.board==='Caps Pressed'&&(parent.capType==='Leather'||parent.custom?.addisonOrder?.item?.cap==='Leather')))];
-  return [...new Set(parents.flatMap(parent=>capOrderGroupForJob(parent).filter(item=>item.board==='Caps Pressed'&&(item.capType==='Leather'||item.custom?.addisonOrder?.item?.cap==='Leather')))];
+  return [...new Set(parents.flatMap(parent=>capOrderGroupForJob(parent).filter(item=>item.board==='Caps Pressed'&&(item.capType==='Leather'||item.custom?.addisonOrder?.item?.cap==='Leather'))))];
  }
  if(j.sourceJobId||j.childType==='cap-process')return [];
  return group.filter(job=>job.board==='Laser'&&!job.sourceJobId&&job.childType!=='cap-process');
