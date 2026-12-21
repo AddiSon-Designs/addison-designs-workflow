@@ -910,7 +910,7 @@ function completedJobNotes(job){
  const related=[...roots,...data.jobs.filter(line=>line.sourceJobId&&ids.has(line.sourceJobId))],entries=[],seen=new Set();
  const add=(label,value)=>{const text=String(value||'').trim();if(!text||seen.has(text))return;seen.add(text);entries.push({label,text})};
  related.forEach(line=>{
-  const order=line.custom?.addisonOrder||{},item=order.item||{},label=[item.title||line.title||line.board,line.sourceJobId?line.board:''].filter(Boolean).join(' · ');
+  const order=line.custom?.addisonOrder||{},item=order.item||{},label=[item.title||line.title||line.board,item.model,item.color,line.sourceJobId?line.board:''].filter(Boolean).join(' · ');
   add(label,item.notes);add(label,order.notes);add(label,line.custom?.upcomingPlaceholder?.notes);add(label,order.pendingOrderNotes);
   const description=String(line.description||'').trim(),marker=description.match(/(?:^|\n)Notes: ?([\s\S]*)$/);
   if(marker)add(label,marker[1]);
@@ -918,6 +918,12 @@ function completedJobNotes(job){
  });
  add('Order',meta.notes);add('Invoice',historyInvoiceForJob(job)?.notes);
  return entries;
+}
+function invoiceJobNotesMarkup(orderId,invoice){
+ const job=orderJobs(orderId)[0],notes=job?completedJobNotes(job):[];
+ if(!job&&String(invoice?.notes||'').trim())notes.push({label:'Invoice',text:String(invoice.notes).trim()});
+ if(!notes.length)return '';
+ return '<section class="invoice-actions invoice-job-notes" style="padding:16px 22px;border-bottom:1px solid var(--line)"><h3 style="margin:0 0 10px">Job notes</h3>'+notes.map(note=>'<div style="margin-top:10px"><strong>'+esc(note.label)+'</strong><div class="summary-notes" style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(note.text)+'</div></div>').join('')+'</section>';
 }
 function completedJobNotesMarkup(job){
  const notes=completedJobNotes(job);if(!notes.length)return '';
@@ -1843,6 +1849,7 @@ async function openInvoice(orderId){
  const markup=[
  '<div class="modal-backdrop invoice-backdrop" id="invoiceBackdrop"><div class="modal invoice-modal" role="dialog" aria-modal="true">',
  '<div class="modalhead invoice-actions"><div><h2>Invoice</h2><div class="hint">Review the order details, then print or save as PDF.</div>'+(archiveStatus?'<div class="hint" role="status">'+esc(archiveStatus)+'</div>':'')+(reportStatus?'<div class="hint" role="status">'+esc(reportStatus)+'</div>':'')+(invoice.salesReport?.saved&&/^https:\/\/docs\.google\.com\/spreadsheets\/d\//.test(invoice.salesReport.url||'')?'<a class="hint" href="'+esc(invoice.salesReport.url)+'" target="_blank" rel="noopener">Open yearly sales report</a>':'')+'</div><button class="close" id="invoiceClose">×</button></div>',
+ invoiceJobNotesMarkup(orderId,invoice),
  '<div class="invoice-paper"><div class="invoice-brand"><div class="invoice-brand-name"><img src="brand-icon-192-20261013.png" alt=""><div><h1>AddiSon Designs</h1><div class="invoice-business-details">1411 County Road 1716 · Holly Pond, AL 35083<br>Phone: 205-224-2464</div><div class="invoice-slogan">Bringing your ideas to life</div></div></div>',
  '<div class="invoice-number"><strong>INVOICE</strong><div>'+esc(invoice.number)+'</div>'+(invoice.orderNumber?'<div class="hint">Order: '+esc(invoice.orderNumber)+'</div>':'')+'<div class="invoice-date-row"><div class="hint">Date: <span id="invoiceDateLabel">'+esc(invoice.invoiceDate||invoice.createdAt)+'</span></div>'+(profile?.role==='admin'?'<button type="button" class="btn invoice-date-toggle" id="editInvoiceDate">Edit date</button>':'')+'</div>'+(profile?.role==='admin'?'<div class="invoice-date-editor" id="invoiceDateEditor" hidden><label class="hint">Invoice date<input id="invoiceDateInput" type="date" required value="'+esc(invoice.invoiceDate||invoice.createdAt)+'"></label></div>':'')+'</div><div class="invoice-customer"><strong>Bill to</strong><div>'+esc(invoice.customer)+'</div>'+(invoice.contact?'<div>'+esc(invoice.contact)+'</div>':'')+(invoice.phone?'<div>'+esc(invoice.phone)+'</div>':'')+(invoice.email?'<div class="hint">Invoice email: '+esc(invoice.email)+'</div>':'')+(invoice.dueDate?'<div class="hint">Due date: '+esc(invoice.dueDate)+'</div>':'')+'</div></div>',
  '<table class="invoice-table"><thead><tr><th>Description</th><th>Qty</th><th>Price each</th><th>Amount</th></tr></thead><tbody>'+lineRows+'</tbody></table>',
