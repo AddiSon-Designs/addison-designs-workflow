@@ -46,57 +46,23 @@ function catalogQuantityForSku(job,item,sku,skuColors){
  }
  return Number(item.quantity||job?.quantity)||0
 }
-function autoJobExpenseAmount(job,item){
- const selected=item?.ssCatalog?.selectedSkus||[];if(!selected.length)return 0;
- const colors=item.colors||[],sizes=item.sizes||[];let total=0;
- const skuColors=new Set(selected.map(sku=>normalizedCatalogText(sku.color)).filter(Boolean));
- selected.forEach(sku=>{
-  const unit=catalogMoney(sku.wholesaleCost??sku.customerPrice??sku.cost);if(!Number.isFinite(unit))return;
-  total+=unit*catalogQuantityForSku(job,item,sku,skuColors)
- });
- return Math.round(total*100)/100
-}
-function catalogItemExpenseAmount(job,item,products){
- const list=Array.isArray(products)?products:[],meta=item?.ssCatalog||{},selected=meta.selectedSkus||[];
- const unit=product=>catalogMoney(product?.wholesaleCost??product?.customerPrice??product?.cost);
- const bySku=new Map(list.map(product=>[String(product.sku||'').trim().toLowerCase(),product]));
- const colors=Array.isArray(item.colors)?item.colors:[],sizes=Array.isArray(item.sizes)?item.sizes:[];
- let total=0;
- if(selected.length){
-  const selectedColors=new Set(selected.map(row=>normalizedCatalogText(row.color)).filter(Boolean));
-  selected.forEach(row=>{
-   const product=bySku.get(String(row.sku||'').trim().toLowerCase()),cost=Number.isFinite(unit(product))?unit(product):catalogMoney(row.wholesaleCost??row.customerPrice??row.cost);
-   if(!Number.isFinite(cost))return;
-   total+=cost*catalogQuantityForSku(job,item,row,selectedColors)
-  });
- }else if(item.kind==='cap'){
-  const capSize=normalizedCatalogSize(item.capSize||'');
-  colors.forEach(colorRow=>{
-   const targetColor=normalizedCatalogText(colorRow.color),qty=Number(colorRow.quantity)||0;
-   if(!targetColor||qty<=0)return;
-   let matches=list.filter(product=>normalizedCatalogText(product.colorName)===targetColor);
-   if(capSize)matches=matches.filter(product=>normalizedCatalogSize(product.sizeName)===capSize);
-   else if(matches.length>1){const osfm=matches.filter(product=>['osfm','osfa','one size','os'].includes(String(product.sizeName||'').toLowerCase()));if(osfm.length)matches=osfm}
-   if(matches.length===1&&Number.isFinite(unit(matches[0])))total+=unit(matches[0])*qty
-  })
- }else if(item.kind==='apparel'){
-  const targetColor=normalizedCatalogText(item.color),colorNames=[...new Set(list.map(product=>normalizedCatalogText(product.colorName)).filter(Boolean))];
-  const colorIsUnique=!targetColor&&colorNames.length===1;
-  if(targetColor||colorIsUnique){
-   const wantedColor=targetColor||colorNames[0];
-   sizes.forEach(sizeRow=>{
-    const wantedSize=normalizedCatalogSize(sizeRow.size),qty=Number(sizeRow.quantity)||0;
-    if(!wantedSize||qty<=0)return;
-    const matches=list.filter(product=>normalizedCatalogText(product.colorName)===wantedColor&&normalizedCatalogSize(product.sizeName)===wantedSize);
-    if(matches.length===1&&Number.isFinite(unit(matches[0])))total+=unit(matches[0])*qty
-   })
-  }
- }else{
-  const qty=Number(item.quantity||job?.quantity)||0,first=list.find(product=>Number.isFinite(unit(product)));
-  if(first)total=unit(first)*qty
+function catalogCostBreakdown(job,item,products){
+ const selected=item?.ssCatalog?.selectedSkus||[],list=Array.isArray(products)?products:[],lines=[];
+ const pool=[...list.map(p=>({sku:p.sku,color:p.colorName,size:p.sizeName,cost:p.customerPrice})),...selected.map(p=>({sku:p.sku,color:p.color,size:p.size,cost:p.wholesaleCost??p.customerPrice??p.cost}))];
+ const requirements=item.kind==='apparel'?(item.sizes||[]).map(r=>({color:item.color,size:r.size,quantity:Number(r.quantity)||0})):item.kind==='cap'?(item.colors||[]).map(r=>({color:r.color,size:item.capSize||'',quantity:Number(r.quantity)||0})):[];
+ let amount=0,complete=requirements.some(r=>r.quantity>0);
+ for(const req of requirements.filter(r=>r.quantity>0)){
+  let matches=pool.filter(p=>normalizedCatalogText(p.color)===normalizedCatalogText(req.color)&&(!req.size||normalizedCatalogSize(p.size)===normalizedCatalogSize(req.size)));
+  if(!req.size&&matches.length>1){const os=matches.filter(p=>['osfm','osfa','onesize','os'].includes(normalizedCatalogSize(p.size)));if(os.length)matches=os}
+  const unique=new Map();matches.forEach(p=>{const key=String(p.sku||normalizedCatalogSize(p.size));if(!unique.has(key))unique.set(key,p)});
+  matches=[...unique.values()];const price=matches.length===1?catalogMoney(matches[0].cost):NaN;
+  if(!Number.isFinite(price)){complete=false;continue}
+  amount+=price*req.quantity;lines.push({...req,sku:matches[0].sku,unitCost:price});
  }
- return Math.round(total*100)/100
+ return {amount:Math.round(amount*100)/100,complete,lines}
 }
+function autoJobExpenseAmount(job,item){const result=catalogCostBreakdown(job,item,[]);return result.complete?result.amount:0}
+function catalogItemExpenseAmount(job,item,products){return catalogCostBreakdown(job,item,products).amount}
 function catalogLookupDetails(item){
  const meta=item?.ssCatalog||{},model=String(meta.partNumber||item?.model||'').trim();
  const match=model.match(/\b[A-Za-z0-9-]{2,20}\b/g)||[];
@@ -109,21 +75,34 @@ function catalogLookupDetails(item){
  return {catalog,brandName,partNumber}
 }
 const customerExpenseCatalogCache=new Map();
-async function resolveCustomerItemCost(job,item,priorRow,{existingOnly=false}={}){
- if(priorRow?.amountEdited)return {amount:Number(priorRow.amount)||0,lookedUp:false};
- const stored=autoJobExpenseAmount(job,item);if(stored>0)return {amount:stored,lookedUp:false};
- if(existingOnly&&priorRow?.catalogLookupVersion===3&&priorRow?.catalogLookupAt&&Date.now()-Date.parse(priorRow.catalogLookupAt)<30*24*60*60*1000)return {amount:0,lookedUp:false};
+async function resolveCustomerItemCost(job,item,priorRow){
+ const stored=catalogCostBreakdown(job,item,[]);
+ if(stored.complete)return {...stored,lookedUp:false};
  const lookup=catalogLookupDetails(item);
- if(!lookup||typeof ssCatalogRequest!=='function')return {amount:0,lookedUp:false};
+ if(!lookup||typeof ssCatalogRequest!=='function')return {amount:0,complete:false,lookedUp:false,lines:[]};
  const cacheKey=[lookup.catalog,lookup.brandName.toLowerCase(),lookup.partNumber.toLowerCase()].join('|');
  try{
   let request=customerExpenseCatalogCache.get(cacheKey);
-  if(!request){request=ssCatalogRequest({action:'products',catalog:lookup.catalog,brandName:lookup.brandName,partNumber:lookup.partNumber}).then(result=>Array.isArray(result.products)?result.products:[]);customerExpenseCatalogCache.set(cacheKey,request)}
-  const products=await request,amount=catalogItemExpenseAmount(job,item,products);
-  return {amount,lookedUp:true}
+  if(!request){
+   request=(async()=>{
+    let partNumber=lookup.partNumber;
+    if(!item.ssCatalog?.partNumber){
+     const result=await ssCatalogRequest({action:'search',query:[lookup.brandName,partNumber].filter(Boolean).join(' ')});
+     const styles=(result.styles||[]).filter(style=>normalizedCatalogText(style.brandName)===normalizedCatalogText(lookup.brandName)&&normalizedCatalogText(style.styleName)===normalizedCatalogText(partNumber));
+     if(styles.length!==1)throw new Error('An exact S&S brand and style match is required.');
+     partNumber=styles[0].partNumber;
+    }
+    const result=await ssCatalogRequest({action:'products',...lookup,partNumber});
+    return (result.products||[]).filter(p=>!p.brandName||normalizedCatalogText(p.brandName)===normalizedCatalogText(lookup.brandName));
+   })();customerExpenseCatalogCache.set(cacheKey,request)
+  }
+  const products=await request,result=catalogCostBreakdown(job,item,products);
+  if(!result.complete)customerExpenseCatalogCache.delete(cacheKey);
+  return {...result,lookedUp:true}
  }catch(error){
+  customerExpenseCatalogCache.delete(cacheKey);
   console.warn('S&S cost lookup for customer expense failed',error);
-  return {amount:0,lookedUp:true}
+  return {amount:0,complete:false,lookedUp:false,lines:[]}
  }
 }
 function orderExpenseKey(job){return job?.custom?.addisonOrder?.orderId||'job:'+job?.id}
@@ -142,22 +121,22 @@ async function ensureCustomerJobExpenses(jobsToCreate,{existingOnly=false}={}){
   const existingCanonical=rows.find(row=>row.id===canonicalId&&row.autoGenerated);
   const priorRows=existingCanonical?[existingCanonical]:oldRows;
   if(!priorRows.length&&!existingOnly&&rows.some(row=>row.id===canonicalId))continue;
-  let total=0,catalogLookupAt=existingCanonical?.catalogLookupAt||priorRows.find(row=>row.catalogLookupAt)?.catalogLookupAt||'';
+  let complete=true,costBasis=[],total=0,catalogLookupAt=existingCanonical?.catalogLookupAt||priorRows.find(row=>row.catalogLookupAt)?.catalogLookupAt||'';
   for(const job of jobs){
    const item=job.custom.addisonOrder.item,prior=priorRows.find(row=>row.jobId===job.id)||existingCanonical;
    const resolved=await resolveCustomerItemCost(job,item,prior,{existingOnly});
-   total+=resolved.amount;if(resolved.lookedUp)catalogLookupAt=new Date().toISOString()
+   total+=resolved.amount;complete=complete&&resolved.complete;costBasis.push({jobId:job.id,lines:resolved.lines||[]});if(resolved.lookedUp)catalogLookupAt=new Date().toISOString()
   }
   total=Math.round(total*100)/100;
-  const editedAmounts=priorRows.filter(row=>row.amountEdited||((Number(row.amount)||0)>0&&row.createdAt&&row.updatedAt&&row.createdAt!==row.updatedAt));
-  const amount=editedAmounts.length?editedAmounts.reduce((sum,row)=>sum+(Number(row.amount)||0),0):total;
+  const editedAmounts=priorRows.filter(row=>row.amountEdited);
+  const amount=editedAmounts.length?editedAmounts.reduce((sum,row)=>sum+(Number(row.amount)||0),0):(complete?total:(Number(existingCanonical?.amount)||0));
   const meta=jobs[0].custom.addisonOrder,items=jobs.map(job=>job.custom.addisonOrder.item),hasCatalogCost=total>0;
   const oldVendor=priorRows.find(row=>row.vendorEdited)?.vendor||priorRows.find(row=>row.vendor&&row.vendor!=='Supplier not entered')?.vendor||'';
   const oldCategory=priorRows.find(row=>row.categoryEdited)?.category||'';
   const supplier=items.find(item=>item.ssCatalog?.supplier)?.ssCatalog?.supplier||'S&S';
   const orderLabel=[meta.customer||jobs[0].customer||'Customer',meta.orderNumber?'Order '+meta.orderNumber:''].filter(Boolean).join(' · ');
   const old=existingCanonical||priorRows[0]||{};
-  const row={...old,id:canonicalId,expenseDate:old.expenseDate||meta.orderDate||dateISO(new Date()),vendor:oldVendor||(hasCatalogCost?supplier:'Supplier not entered'),category:oldCategory||(items.every(item=>item.kind==='apparel'||item.kind==='cap')||jobs.every(job=>['Screen Print','DTF','Caps Pressed','Embroidery'].includes(job.board))?'Apparel':'Consumables'),amount,jobId:jobs[0].id,jobIds:jobs.map(job=>job.id),orderId:orderId||undefined,jobLabel:orderLabel||expenseJobLabel(jobs[0]),receiptUrl:old.receiptUrl||'',notes:old.notes&&old.notes!=='Auto-created from the customer job; enter the supplier and actual cost.'?old.notes:(hasCatalogCost?'Auto-created from S&S catalog costs across this order; review against the supplier invoice.':'Auto-created from the customer order; enter the supplier and actual cost.'),autoGenerated:true,amountEdited:editedAmounts.length>0||!!old.amountEdited,createdAt:old.createdAt||new Date().toISOString(),updatedAt:new Date().toISOString(),createdBy:old.createdBy||authSession?.user?.id||'',updatedBy:authSession?.user?.id||'',catalogLookupAt:catalogLookupAt||undefined,catalogLookupVersion:catalogLookupAt?3:undefined};
+  const row={...old,id:canonicalId,expenseDate:old.expenseDate||meta.orderDate||dateISO(new Date()),vendor:oldVendor||(hasCatalogCost?supplier:'Supplier not entered'),category:oldCategory||(items.every(item=>item.kind==='apparel'||item.kind==='cap')||jobs.every(job=>['Screen Print','DTF','Caps Pressed','Embroidery'].includes(job.board))?'Apparel':'Consumables'),amount,jobId:jobs[0].id,jobIds:jobs.map(job=>job.id),orderId:orderId||undefined,jobLabel:orderLabel||expenseJobLabel(jobs[0]),receiptUrl:old.receiptUrl||'',notes:old.notes&&old.notes!=='Auto-created from the customer job; enter the supplier and actual cost.'?old.notes:(hasCatalogCost?'Auto-created from S&S catalog costs across this order; review against the supplier invoice.':'Auto-created from the customer order; enter the supplier and actual cost.'),costStatus:editedAmounts.length?'manual':complete?'complete':'pending',costBasis,autoGenerated:true,amountEdited:editedAmounts.length>0||!!old.amountEdited,createdAt:old.createdAt||new Date().toISOString(),updatedAt:new Date().toISOString(),createdBy:old.createdBy||authSession?.user?.id||'',updatedBy:authSession?.user?.id||'',catalogLookupAt:catalogLookupAt||undefined,catalogLookupVersion:catalogLookupAt?4:undefined};
   const stale=oldRows.filter(item=>item.id!==canonicalId);
   stale.forEach(item=>removeIds.add(item.id));
   const changed=!existingCanonical||stale.length||JSON.stringify({...existingCanonical,updatedAt:''})!==JSON.stringify({...row,updatedAt:''});
@@ -189,12 +168,12 @@ function renderExpenses(){
  const groups=new Map();yearRows.forEach(row=>{const key=String(row.expenseDate||'').slice(0,7)||'unknown';if(!groups.has(key))groups.set(key,[]);groups.get(key).push(row)});
  const months=[...groups.keys()].sort((a,b)=>b.localeCompare(a)),monthLabel=key=>key==='unknown'?'Date not recorded':new Date(key+'-01T12:00:00').toLocaleDateString(undefined,{month:'long',year:'numeric'});
  const money=list=>expenseMoney(list.reduce((sum,row)=>sum+(Number(row.amount)||0),0));
- const renderMonth=(key,items)=>'<details class="history-month expense-month" data-month="'+esc(key)+'"><summary class="history-month-heading">'+esc(monthLabel(key))+' <span>'+items.length+' expense'+(items.length===1?'':'s')+' · '+money(items)+'</span></summary><div class="expense-table-wrap"><table class="completed-table expense-table"><thead><tr><th>Date</th><th>Vendor</th><th>Category</th><th>Customer / job</th><th>Amount</th><th>Receipt</th><th></th></tr></thead><tbody>'+items.map(row=>{const job=jobs.get(row.jobId);return '<tr><td>'+esc(row.expenseDate?fmtDate(row.expenseDate):'—')+'</td><td><strong>'+esc(row.vendor||'—')+'</strong>'+(row.notes?'<div class="expense-note">'+esc(row.notes)+'</div>':'')+'</td><td>'+esc(row.category||'Other')+'</td><td>'+esc(row.jobLabel|| (job?expenseJobLabel(job):'—'))+'</td><td>'+expenseMoney(row.amount)+'</td><td>'+(row.receiptUrl?'<a class="expense-receipt" href="'+esc(row.receiptUrl)+'" target="_blank" rel="noopener noreferrer">View</a>':'—')+'</td><td><div class="expense-actions"><button class="btn" type="button" data-expense-edit="'+esc(row.id)+'">Edit</button><button class="btn expense-delete" type="button" data-expense-delete="'+esc(row.id)+'">Delete</button></div></td></tr>'}).join('')+'</tbody></table></div></details>';
+ const renderMonth=(key,items)=>'<details class="history-month expense-month" data-month="'+esc(key)+'"><summary class="history-month-heading">'+esc(monthLabel(key))+' <span>'+items.length+' expense'+(items.length===1?'':'s')+' · '+money(items)+'</span></summary><div class="expense-table-wrap"><table class="completed-table expense-table"><thead><tr><th>Date</th><th>Vendor</th><th>Category</th><th>Customer / job</th><th>Amount</th><th>Receipt</th><th></th></tr></thead><tbody>'+items.map(row=>{const job=jobs.get(row.jobId);return '<tr><td>'+esc(row.expenseDate?fmtDate(row.expenseDate):'—')+'</td><td><strong>'+esc(row.vendor||'—')+'</strong>'+(row.notes?'<div class="expense-note">'+esc(row.notes)+'</div>':'')+'</td><td>'+esc(row.category||'Other')+'</td><td>'+esc(row.jobLabel|| (job?expenseJobLabel(job):'—'))+'</td><td>'+(row.costStatus==='pending'?'Cost lookup needed':expenseMoney(row.amount))+'</td><td>'+(row.receiptUrl?'<a class="expense-receipt" href="'+esc(row.receiptUrl)+'" target="_blank" rel="noopener noreferrer">View</a>':'—')+'</td><td><div class="expense-actions"><button class="btn" type="button" data-expense-edit="'+esc(row.id)+'">Edit</button><button class="btn expense-delete" type="button" data-expense-delete="'+esc(row.id)+'">Delete</button></div></td></tr>'}).join('')+'</tbody></table></div></details>';
  const yearTotal=money(yearRows);
  const vendors=[...new Map(rows.map(row=>String(row.vendor||'').trim()).filter(value=>value&&value.toLowerCase()!=='supplier not entered').map(value=>[value.toLowerCase(),value])).values()].sort((a,b)=>a.localeCompare(b));
  root.innerHTML='<datalist id="expenseVendorSuggestions">'+vendors.map(value=>'<option value="'+esc(value)+'"></option>').join('')+'</datalist><div class="expense-toolbar"><strong>'+yearRows.length+' expense'+(yearRows.length===1?'':'s')+' · '+yearTotal+' total</strong><label for="expenseYearSelect">Year</label><select id="expenseYearSelect" class="history-year">'+years.map(year=>'<option value="'+year+'" '+(year===selectedYear?'selected':'')+'>'+year+'</option>').join('')+'</select><button type="button" class="btn" id="expenseRefresh">Refresh</button></div>'+(expenseReportError?'<div class="completed-empty">Spreadsheet sync needs a retry: '+esc(expenseReportError)+' <button type="button" class="btn" id="expenseReportRetry">Retry spreadsheet sync</button></div>':'')+(expenseBusy?'<div class="completed-empty">Saving expense…</div>':'')+(months.length?months.map(key=>renderMonth(key,groups.get(key))).join(''):'<div class="completed-empty">No expenses for '+selectedYear+'.</div>');
  if($('expenseReportRetry'))$('expenseReportRetry').onclick=syncExpenseReport;
- $('expenseYearSelect').onchange=renderExpenses;$('expenseRefresh').onclick=async()=>{await refreshCloudJobs();await syncExpenseReport()};
+ $('expenseYearSelect').onchange=renderExpenses;$('expenseRefresh').onclick=async()=>{await refreshCloudJobs();await consolidateExistingAutoOrderExpenses();await syncExpenseReport()};
  root.querySelectorAll('[data-expense-edit]').forEach(button=>button.onclick=()=>openExpenseForm(rows.find(row=>row.id===button.dataset.expenseEdit)));
  root.querySelectorAll('[data-expense-delete]').forEach(button=>button.onclick=()=>deleteExpense(button.dataset.expenseDelete));
 }
