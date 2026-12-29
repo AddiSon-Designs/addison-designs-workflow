@@ -1029,7 +1029,7 @@ const stockCategories={caps:'Caps',apparel:'Apparel',thread:'Thread'};
 function stockFields(category){
  if(category==='thread')return [['color','Color'],['length','Length'],['quantity','Quantity']];
  const fields=[['brand','Brand'],['model','Model'],['color','Color'],['size','Size']];
- if(category==='caps')fields.push(['cabinet_number','Cabinet number'],['cabinet_section','Section']);
+ if(category==='caps')fields.push(['cabinet_number','Cabinet number'],['cabinet_section','Shelf']);
  fields.push(['quantity','Quantity']);return fields
 }
 function stockSwatchUrl(value){
@@ -1074,12 +1074,41 @@ function stockCompare(a,b,key,direction=1){
  }else result=String(a[key]||'').replace(/,/g,'').localeCompare(String(b[key]||'').replace(/,/g,''),undefined,{numeric:true,sensitivity:'base'});
  return result*direction;
 }
+let stockSwatchBackfillBusy=false;
+const stockSwatchBackfillTried=new Set();
+async function hydrateMissingStockSwatches(){
+ if(stockSwatchBackfillBusy||!remoteReady||!profile?.organization_id)return;
+ const rows=stockRows.filter(row=>row.category==='caps'&&String(row.brand||'').trim().toLowerCase()==='richardson'&&!row.swatch_url&&!stockSwatchBackfillTried.has(row.id));
+ if(!rows.length)return;stockSwatchBackfillBusy=true;
+ const productsByStyle=new Map(),norm=value=>String(value||'').toLowerCase().replace(/\s+/g,'');
+ try{for(const row of rows){
+  stockSwatchBackfillTried.add(row.id);
+  try{
+   const key=norm(row.brand)+'|'+norm(row.model);let products=productsByStyle.get(key);
+   if(!products){
+    const search=await ssCatalogRequest({action:'search',catalog:'richardson-cap',query:row.brand+' '+row.model});
+    const styles=(search.styles||[]).filter(style=>norm(style.brandName)===norm(row.brand)&&norm(style.styleName)===norm(row.model));
+    if(styles.length!==1){productsByStyle.set(key,[]);continue}
+    const result=await ssCatalogRequest({action:'products',catalog:'richardson-cap',brandName:row.brand,partNumber:styles[0].partNumber});
+    products=result.products||[];productsByStyle.set(key,products)
+   }
+   const matches=products.filter(product=>norm(product.colorName)===norm(row.color)&&norm(product.sizeName)===norm(row.size));
+   if(matches.length!==1)continue;const swatch=stockSwatchData(matches[0]);if(!swatch.swatch_url)continue;
+   const {data:saved,error}=await supabaseClient.from('shop_inventory').update(swatch).eq('id',row.id).eq('organization_id',profile.organization_id).eq('brand',row.brand).eq('model',row.model).eq('color',row.color).eq('size',row.size).is('swatch_url',null).select('*').maybeSingle();
+   if(error)throw error;if(saved)stockRows=stockRows.map(current=>current.id===saved.id?saved:current)
+  }catch(error){console.warn('Inventory swatch lookup needs a retry',error);stockSwatchBackfillTried.delete(row.id)}
+ }}finally{
+  stockSwatchBackfillBusy=false;
+  if(currentBoard==='Inventory')renderStockInventory();
+  if($('orderInventoryPicker'))renderOrderInventoryPicker({kind:'cap'})
+ }
+}
 async function loadStockInventory(){
  const token=++stockLoadToken;stockLoading=true;stockError='';if(currentBoard==='Inventory')renderStockInventory();
  try{
   if(!remoteReady||!profile?.organization_id)throw new Error('Sign in to view shop inventory.');
   const {data:result,error}=await supabaseClient.from('shop_inventory').select('*').eq('organization_id',profile.organization_id);
-  if(error)throw error;if(token!==stockLoadToken)return;stockRows=result||[];
+  if(error)throw error;if(token!==stockLoadToken)return;stockRows=result||[];void hydrateMissingStockSwatches();
  }catch(error){if(token===stockLoadToken)stockError=error.message||'Inventory could not be loaded.'}
  finally{if(token===stockLoadToken){stockLoading=false;if(currentBoard==='Inventory')renderStockInventory()}}
 }
@@ -1146,7 +1175,7 @@ function renderOrderInventoryPicker(t){
  if(stockLoading){picker.textContent='Loading available caps…';return}
  if(stockError){picker.textContent='Available caps could not be loaded. '+stockError;return}
  const rows=stockRows.filter(row=>row.category==='caps'&&Number(row.quantity)>0).slice().sort((a,b)=>stockCompare(a,b,'brand')||stockCompare(a,b,'model')||stockCompare(a,b,'color'));
- picker.innerHTML='<div class="sectiontitle">Available cap inventory</div>'+(rows.length?rows.map(row=>'<button type="button" class="stock-pick" data-pick-stock-cap="'+esc(row.id)+'">'+stockColorSwatchHTML(row)+'<span><strong>'+esc([row.brand,row.model,row.color,row.size].filter(Boolean).join(' · '))+'</strong><small>'+Number(row.quantity)+' on hand'+(row.cabinet_number?' · Cabinet '+row.cabinet_number+'-'+esc(row.cabinet_section||''):'')+'</small></span><span>Use this cap</span></button>').join(''):'<div class="hint">No caps currently in stock.</div>');
+ picker.innerHTML='<div class="sectiontitle">Available cap inventory</div>'+(rows.length?rows.map(row=>'<button type="button" class="stock-pick" data-pick-stock-cap="'+esc(row.id)+'">'+stockColorSwatchHTML(row)+'<span><strong>'+esc([row.brand,row.model,row.color,row.size].filter(Boolean).join(' · '))+'</strong><small>'+Number(row.quantity)+' on hand'+(row.cabinet_number?' · Cabinet '+row.cabinet_number+' · Shelf '+esc(row.cabinet_section||''):'')+'</small></span><span>Use this cap</span></button>').join(''):'<div class="hint">No caps currently in stock.</div>');
  bindStockSwatchImages(picker);picker.querySelectorAll('[data-pick-stock-cap]').forEach(button=>button.onclick=()=>applyStockCapToOrder(rows.find(row=>row.id===button.dataset.pickStockCap)))
 }
 function bindOrderStockCheck(t){
@@ -1270,7 +1299,7 @@ function openStockItem(id=null){
   event.preventDefault();const button=$('stockSave'),values={};
   for(const [key] of fields){const input=$('stock-'+key),value=input.value.trim();if(!value){input.focus();toast('Fill in '+key+'.');return}values[key]=key==='quantity'||key==='cabinet_number'?Number(value):value}
   if(!Number.isInteger(values.quantity)||values.quantity<0||values.quantity>2147483647){toast('Quantity must be a whole number, zero or greater.');return}
-  if(category==='caps'&&(!Number.isInteger(values.cabinet_number)||values.cabinet_number<1||values.cabinet_number>9||!['A','B'].includes(values.cabinet_section))){toast('Select a cabinet number from 1 to 9 and section A or B.');return}
+  if(category==='caps'&&(!Number.isInteger(values.cabinet_number)||values.cabinet_number<1||values.cabinet_number>9||!['A','B'].includes(values.cabinet_section))){toast('Select a cabinet number from 1 to 9 and shelf A or B.');return}
   button.disabled=true;button.textContent='Saving…';
   try{
    if(!remoteReady||!profile?.organization_id)throw new Error('Sign in before saving inventory.');
