@@ -1132,8 +1132,14 @@ function renderStockInventory(){
 
 function stockIdentity(category,brand,model,color,size){
  const norm=value=>String(value||'').trim().toLowerCase().replace(/\s+/g,' ');
- const sizeKey=value=>{const key=norm(value).replace(/[\s-]/g,'');return ({'xxl':'2xl','xxxl':'3xl','xxxxl':'4xl','onesize':'os'})[key]||key};
- return JSON.stringify([category,norm(brand),norm(model),norm(color),sizeKey(size)]);
+ const brandKey=norm(brand),modelKey=norm(model),colorKey=norm(color).replace(/\s*\/\s*/g,'/');
+ const sizeKey=value=>{
+  const key=norm(value).replace(/[\s-]/g,'');
+  // S&S identifies the Richardson 112 standard adult OSFM and MD-LG as the same fit.
+  if(category==='caps'&&brandKey==='richardson'&&modelKey==='112'&&['osfm','osfa','os','onesize','adjustable','mdlg','m/l','ml'].includes(key))return 'm/l';
+  return ({xxl:'2xl',xxxl:'3xl',xxxxl:'4xl',onesize:'os'})[key]||key
+ };
+ return JSON.stringify([category,brandKey,modelKey,colorKey,sizeKey(size)])
 }
 function stockOrderLines(item){
  if(!item||!['apparel','cap'].includes(item.kind))return [];
@@ -1202,7 +1208,7 @@ function renderOrderStockSummary(){
 }
 function stockProcurementItem(item){
  const copy=JSON.parse(JSON.stringify(item));if(!item.inventoryIssue)return copy;const issued=new Map();
- (item.inventoryIssue?.lines||[]).forEach(line=>{const key=JSON.stringify(line.key);issued.set(key,(issued.get(key)||0)+Number(line.use||0))});
+ (item.inventoryIssue?.lines||[]).forEach(line=>{const parts=Array.isArray(line.key)?line.key:[item.kind==='cap'?'caps':'apparel',line.brand||item.manufacturer,line.model||item.model,line.color,line.size],key=stockIdentity(...parts);issued.set(key,(issued.get(key)||0)+Number(line.use||0))});
  const remainder=(color,size,quantity)=>{
   const key=stockIdentity(item.kind==='cap'?'caps':'apparel',item.manufacturer,item.model,color,size),available=issued.get(key)||0,used=Math.min(Number(quantity)||0,available);
   issued.set(key,available-used);return Math.max(0,(Number(quantity)||0)-used);
