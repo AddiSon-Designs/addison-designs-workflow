@@ -1026,10 +1026,21 @@ function openCreateCustomer(){
 
 let stockCategory='',stockRows=[],stockSort={key:'brand',direction:1},stockLoading=false,stockError='',stockLoadToken=0;
 const stockCategories={caps:'Caps',apparel:'Apparel',thread:'Thread'};
-function stockFields(category){return category==='thread'?[['color','Color'],['length','Length'],['quantity','Quantity']]:[['brand','Brand'],['model','Model'],['color','Color'],['size','Size'],['quantity','Quantity']]}
+function stockFields(category){
+ if(category==='thread')return [['color','Color'],['length','Length'],['quantity','Quantity']];
+ const fields=[['brand','Brand'],['model','Model'],['color','Color'],['size','Size']];
+ if(category==='caps')fields.push(['cabinet_number','Cabinet number'],['cabinet_section','Section']);
+ fields.push(['quantity','Quantity']);return fields
+}
+function stockFieldHTML(key,label,existing){
+ const value=existing?.[key]??(key==='quantity'?0:'');
+ const options=key==='cabinet_number'?Array.from({length:9},(_,index)=>String(index+1)):key==='cabinet_section'?['A','B']:null;
+ const control=options?'<select id="stock-'+key+'" name="'+key+'" required><option value="">Select '+label.toLowerCase()+'</option>'+options.map(option=>'<option value="'+option+'"'+(String(value)===option?' selected':'')+'>'+option+'</option>').join('')+'</select>':'<input id="stock-'+key+'" name="'+key+'" '+(key==='quantity'?'type="number" min="0" max="2147483647" step="1" inputmode="numeric"':'type="text" maxlength="160"')+' required value="'+esc(value)+'" '+(key==='length'?'placeholder="e.g. 5,000 m or 1,000 yd"':'')+'>';
+ return '<div class="field"><label for="stock-'+key+'">'+label+'</label>'+control+'</div>'
+}
 function stockCompare(a,b,key,direction=1){
  let result=0;
- if(key==='quantity')result=Number(a[key])-Number(b[key]);
+ if(key==='quantity'||key==='cabinet_number')result=Number(a[key])-Number(b[key]);
  else if(key==='size'){
   const sizes=['YXS','YS','YM','YL','YXL','XXS','XS','S','M','L','XL','2XL','3XL','4XL','5XL','6XL'];
   const normalize=v=>String(v||'').trim().toUpperCase().replace(/^XXL$/,'2XL').replace(/^XXXL$/,'3XL');
@@ -1203,12 +1214,13 @@ function bindStockCatalog(){
 function openStockItem(id=null){
  const category=stockCategory,existing=id?stockRows.find(row=>row.id===id&&row.category===category):null;if(id&&!existing)return;
  const fields=stockFields(category);
- $('modalRoot').innerHTML='<div class="modal-backdrop" id="stockBackdrop"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="stockEditorTitle"><div class="modalhead"><h2 id="stockEditorTitle">'+(existing?'Edit':'Add')+' '+stockCategories[category].toLowerCase()+' inventory</h2><button type="button" class="close" id="stockClose" aria-label="Close">×</button></div><form id="stockForm"><div class="form"><div class="formgrid">'+fields.map(([key,label])=>'<div class="field"><label for="stock-'+key+'">'+label+'</label><input id="stock-'+key+'" name="'+key+'" '+(key==='quantity'?'type="number" min="0" max="2147483647" step="1" inputmode="numeric"':'type="text" maxlength="160"')+' required value="'+esc(existing?.[key]??(key==='quantity'?0:''))+'" '+(key==='length'?'placeholder="e.g. 5,000 m or 1,000 yd"':'')+'></div>').join('')+'</div></div><div class="modalfoot"><span class="hint">Shared shop inventory</span><div class="footright"><button type="button" class="btn" id="stockCancel">Cancel</button><button type="submit" class="btn primary" id="stockSave">Save line item</button></div></div></form></div></div>';
+ $('modalRoot').innerHTML='<div class="modal-backdrop" id="stockBackdrop"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="stockEditorTitle"><div class="modalhead"><h2 id="stockEditorTitle">'+(existing?'Edit':'Add')+' '+stockCategories[category].toLowerCase()+' inventory</h2><button type="button" class="close" id="stockClose" aria-label="Close">×</button></div><form id="stockForm"><div class="form"><div class="formgrid">'+fields.map(([key,label])=>stockFieldHTML(key,label,existing)).join('')+'</div></div><div class="modalfoot"><span class="hint">Shared shop inventory</span><div class="footright"><button type="button" class="btn" id="stockCancel">Cancel</button><button type="submit" class="btn primary" id="stockSave">Save line item</button></div></div></form></div></div>';
  const close=()=>closeModal();$('stockClose').onclick=close;$('stockCancel').onclick=close;$('stockBackdrop').onclick=event=>{if(event.target.id==='stockBackdrop')close()};
  $('stockForm').onsubmit=async event=>{
   event.preventDefault();const button=$('stockSave'),values={};
-  for(const [key] of fields){const input=$('stock-'+key),value=input.value.trim();if(!value){input.focus();toast('Fill in '+key+'.');return}values[key]=key==='quantity'?Number(value):value}
+  for(const [key] of fields){const input=$('stock-'+key),value=input.value.trim();if(!value){input.focus();toast('Fill in '+key+'.');return}values[key]=key==='quantity'||key==='cabinet_number'?Number(value):value}
   if(!Number.isInteger(values.quantity)||values.quantity<0||values.quantity>2147483647){toast('Quantity must be a whole number, zero or greater.');return}
+  if(category==='caps'&&(!Number.isInteger(values.cabinet_number)||values.cabinet_number<1||values.cabinet_number>9||!['A','B'].includes(values.cabinet_section))){toast('Select a cabinet number from 1 to 9 and section A or B.');return}
   button.disabled=true;button.textContent='Saving…';
   try{
    if(!remoteReady||!profile?.organization_id)throw new Error('Sign in before saving inventory.');
