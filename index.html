@@ -161,7 +161,7 @@ window.supabaseReady=Promise.resolve(true);
  .invoice-footer .invoice-payment-controls select{font-size:16px}
 }
 </style><link rel="stylesheet" href="expenses.css?v=20261209b">
-<style>.order-stock-picker{display:grid;gap:7px;margin-bottom:12px}.stock-pick{display:flex;align-items:center;gap:10px;width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--card,#fff);color:var(--ink);text-align:left;cursor:pointer}.stock-pick>span:nth-last-child(2){flex:1;min-width:0}.stock-pick strong,.stock-pick small{display:block}.stock-pick small{margin-top:3px;color:var(--muted)}.stock-pick>span:last-child{font-weight:700;white-space:nowrap}.stock-color-label{display:flex;align-items:center;gap:9px}.stock-color-swatch{display:inline-block;position:relative;flex:none;width:30px;height:30px;overflow:hidden;border:1px solid var(--line);border-radius:6px;vertical-align:middle}.stock-color-swatch img{display:block;width:100%;height:100%;object-fit:cover}.stock-swatch-preview:empty{display:none}.stock-swatch-preview{margin-top:5px}.ss-swatch-option>.stock-color-swatch{width:34px;height:34px}</style></head>
+<style>.order-stock-picker{display:grid;gap:7px;margin-bottom:12px}.stock-pick{display:flex;align-items:center;gap:10px;width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--card,#fff);color:var(--ink);text-align:left;cursor:pointer}.stock-pick>span:nth-last-child(2){flex:1;min-width:0}.stock-pick strong,.stock-pick small{display:block}.stock-pick small{margin-top:3px;color:var(--muted)}.stock-pick>span:last-child{font-weight:700;white-space:nowrap}.stock-color-label{display:flex;align-items:center;gap:9px}.stock-color-swatch{display:inline-block;position:relative;flex:none;width:30px;height:30px;overflow:hidden;border:1px solid var(--line);border-radius:6px;vertical-align:middle}.stock-color-swatch img{display:block;width:100%;height:100%;object-fit:cover}.stock-swatch-preview:empty{display:none}.stock-swatch-preview{margin-top:5px}.ss-swatch-option>.stock-color-swatch{width:34px;height:34px}</style><style>.stock-cabinet-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 14px;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--card,#fff)}.stock-cabinet-controls label{display:flex;align-items:center;gap:6px}.stock-cabinet-controls select{padding:8px;border:1px solid var(--line);border-radius:7px;background:var(--card,#fff);color:var(--ink)}#stockNfcLink{width:100%;padding:10px;border:1px solid var(--line);border-radius:7px}#stockNfcStatus{margin-top:12px;line-height:1.5}@media(max-width:600px){.stock-cabinet-controls>strong{width:100%}.stock-cabinet-controls .btn{width:100%}}</style></head>
 <body>
 <div class="auth-gate" id="authGate"><div class="auth-card"><div class="auth-brand"><div class="logo"><img src="brand-icon-192-20261013-v2.png" alt="AddiSon Designs logo"></div><div><strong>AddiSon Designs</strong><div class="hint">Shop workflow</div></div></div><h1>Welcome back</h1><p>Sign in to see the shared shop boards.</p><p class="hint">AddiSon Designs Invoice Auto supports shop orders, invoice emails, and PDF archiving to an authorized Google Drive account.</p><p class="hint"><a href="privacy.html">Privacy policy</a> · <a href="terms.html">Terms of use</a></p><form class="auth-form" id="authForm"><label>Email<input id="authEmail" type="email" autocomplete="username" required></label><label>Password<input id="authPassword" type="password" autocomplete="current-password" required></label><button class="btn primary auth-submit" id="authSubmit" type="submit">Sign in</button><div class="auth-message" id="authMessage" role="status"></div></form><a class="btn auth-customer-link" href="customer-order.html">Customer Login</a><script>document.getElementById('authForm').addEventListener('submit',event=>{if(!window.addisonAuthReady){event.preventDefault();document.getElementById('authMessage').textContent='Secure sign-in is still starting. Reload this page to try again.'}})</script><div class="auth-foot">Your account needs an AddiSon Designs profile to access the boards.</div></div></div>
 <div class="mobile-nav-scrim" id="mobileNavScrim"></div><div class="app">
@@ -1024,6 +1024,7 @@ function openCreateCustomer(){
  };
 }
 
+let stockCabinet='',stockShelf='';
 let stockCategory='',stockRows=[],stockSort={key:'brand',direction:1},stockLoading=false,stockError='',stockLoadToken=0;
 const stockCategories={caps:'Caps',apparel:'Apparel',thread:'Thread'};
 function stockFields(category){
@@ -1058,7 +1059,7 @@ function stockSwatchPreview(row){
  preview.innerHTML=stockColorSwatchHTML(row);bindStockSwatchImages(preview)
 }
 function stockFieldHTML(key,label,existing){
- const value=existing?.[key]??(key==='quantity'?0:'');
+ const value=existing?.[key]??(key==='quantity'?0:key==='cabinet_number'?stockCabinet:key==='cabinet_section'?stockShelf:'');
  const options=key==='cabinet_number'?Array.from({length:9},(_,index)=>String(index+1)):key==='cabinet_section'?['A','B']:null;
  const control=options?'<select id="stock-'+key+'" name="'+key+'" required><option value="">Select '+label.toLowerCase()+'</option>'+options.map(option=>'<option value="'+option+'"'+(String(value)===option?' selected':'')+'>'+option+'</option>').join('')+'</select>':'<input id="stock-'+key+'" name="'+key+'" '+(key==='quantity'?'type="number" min="0" max="2147483647" step="1" inputmode="numeric"':'type="text" maxlength="160"')+' required value="'+esc(value)+'" '+(key==='length'?'placeholder="e.g. 5,000 m or 1,000 yd"':'')+'>';
  return '<div class="field"><label for="stock-'+key+'">'+label+'</label>'+control+(key==='color'?'<div id="stockSwatchPreview" class="stock-swatch-preview"></div>':'')+'</div>'
@@ -1112,19 +1113,75 @@ async function loadStockInventory(){
  }catch(error){if(token===stockLoadToken)stockError=error.message||'Inventory could not be loaded.'}
  finally{if(token===stockLoadToken){stockLoading=false;if(currentBoard==='Inventory')renderStockInventory()}}
 }
-function openStockInventory(){currentBoard='Inventory';view='board';stockCategory='';closeMobileNav();render();loadStockInventory()}
+function validStockCabinet(value){return /^[1-9]$/.test(String(value||''))?String(value):''}
+function stockInventoryRoute(url=location.href){
+ const params=new URL(url).searchParams,cabinet=validStockCabinet(params.get('cabinet'));
+ if(!cabinet)return null;const shelf=String(params.get('shelf')||'').toUpperCase();
+ return {cabinet,shelf:['A','B'].includes(shelf)?shelf:''}
+}
+function stockCabinetLink(cabinet=stockCabinet,shelf=stockShelf,base=location.href){
+ const number=validStockCabinet(cabinet);if(!number)return '';
+ const url=new URL(base);url.search='';url.hash='';url.searchParams.set('cabinet',number);
+ if(['A','B'].includes(shelf))url.searchParams.set('shelf',shelf);
+ return url.href
+}
+function stockMatchesLocation(row,cabinet=stockCabinet,shelf=stockShelf){
+ return (!cabinet||String(row.cabinet_number||'')===cabinet)&&(!shelf||row.cabinet_section===shelf)
+}
+function applyStockInventoryRoute(route){
+ if(!route)return false;currentBoard='Inventory';view='board';stockCategory='caps';stockCabinet=route.cabinet;stockShelf=route.shelf;
+ if($('search'))$('search').value='';return true
+}
+function openStockInventory(options={}){
+ stockCabinet=validStockCabinet(options.cabinet);stockShelf=stockCabinet&&['A','B'].includes(options.shelf)?options.shelf:'';
+ currentBoard='Inventory';view='board';stockCategory=stockCabinet?'caps':'';if($('search'))$('search').value='';
+ closeMobileNav();render();loadStockInventory()
+}
+function updateStockCabinetFilter(){
+ stockCabinet=validStockCabinet($('stockCabinetFilter')?.value);stockShelf=['A','B'].includes($('stockShelfFilter')?.value)?$('stockShelfFilter').value:'';
+ const url=new URL(location.href);url.searchParams.delete('cabinet');url.searchParams.delete('shelf');
+ if(stockCabinet){url.searchParams.set('cabinet',stockCabinet);if(stockShelf)url.searchParams.set('shelf',stockShelf)}
+ history.replaceState(null,'',url.href);renderStockInventory()
+}
+async function copyStockCabinetLink(url,input){
+ try{if(!navigator.clipboard?.writeText)throw new Error('Copy unavailable');await navigator.clipboard.writeText(url);toast('Cabinet link copied')}
+ catch{input?.focus();input?.select();toast('Press and hold the link to copy it.')}
+}
+function openStockNfcWriter(){
+ const url=stockCabinetLink();if(!url){toast('Select a cabinet number first.');return}
+ const label='Cabinet '+stockCabinet+(stockShelf?' · Shelf '+stockShelf:' · Both shelves'),root=$('modalRoot');let controller=null,timer=null;
+ root.innerHTML='<div class="modal-backdrop" id="stockNfcBackdrop"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="stockNfcTitle"><div class="modalhead"><h2 id="stockNfcTitle">Program NFC sticker</h2><button class="close" type="button" id="stockNfcClose" aria-label="Close">×</button></div><div class="form"><strong>'+esc(label)+'</strong><p>Tap Write sticker, allow NFC access, then hold the back of your phone against the sticker. This replaces its current link.</p><label for="stockNfcLink">Inventory link</label><input id="stockNfcLink" readonly value="'+esc(url)+'"><div id="stockNfcStatus" class="hint" role="status"></div></div><div class="modalfoot"><button class="btn" type="button" id="stockNfcCopy">Copy link</button><div class="footright"><button class="btn" type="button" id="stockNfcCancel">Close</button><button class="btn primary" type="button" id="stockNfcWrite">Write sticker</button></div></div></div></div>';
+ const close=()=>{controller?.abort();clearTimeout(timer);closeModal()};
+ $('stockNfcClose').onclick=close;$('stockNfcCancel').onclick=close;$('stockNfcBackdrop').onclick=event=>{if(event.target.id==='stockNfcBackdrop')close()};
+ $('stockNfcCopy').onclick=()=>copyStockCabinetLink(url,$('stockNfcLink'));
+ const button=$('stockNfcWrite'),status=$('stockNfcStatus');
+ if(!('NDEFReader' in window)){button.hidden=true;status.textContent='Open this page in Chrome on Android to write directly, or copy the inventory link into your NFC app as a URL record.';return}
+ button.onclick=async()=>{
+  if(controller)return;controller=new AbortController();button.disabled=true;status.textContent='Hold your phone against the sticker. Waiting to write…';
+  timer=setTimeout(()=>controller?.abort(),60000);
+  try{
+   const writer=new window.NDEFReader();
+   await writer.write({records:[{recordType:'url',data:url}]},{signal:controller.signal});
+   if(status.isConnected){status.textContent='Sticker written. Move your phone away, then tap it again to open '+label+'.';button.textContent='Write again'}
+  }catch(error){if(status.isConnected)status.textContent=error.name==='AbortError'?'Writing cancelled or timed out. Tap Write sticker to try again.':error.name==='NotAllowedError'?'NFC access was not allowed. Allow NFC for this site, then try again.':'Could not write the sticker: '+(error.message||'Check that NFC is enabled and the sticker is writable.')}
+  finally{clearTimeout(timer);controller=null;if(button.isConnected)button.disabled=false}
+ }
+}
+
 function renderStockInventory(){
  const root=$('inventoryView'),category=stockCategory,fields=stockFields(category);
  if(!category){
   root.innerHTML='<div class="order-section"><div class="sectiontitle">Inventory</div><div class="order-types">'+Object.entries(stockCategories).map(([key,label])=>'<button type="button" class="order-type" data-stock-category="'+key+'"><strong>'+label+'</strong><small>View and manage '+label.toLowerCase()+'</small></button>').join('')+'</div></div>';
-  root.querySelectorAll('[data-stock-category]').forEach(button=>button.onclick=()=>{stockCategory=button.dataset.stockCategory;stockSort={key:stockFields(stockCategory)[0][0],direction:1};renderStockInventory()});return;
+  root.querySelectorAll('[data-stock-category]').forEach(button=>button.onclick=()=>{stockCategory=button.dataset.stockCategory;stockCabinet='';stockShelf='';stockSort={key:stockFields(stockCategory)[0][0],direction:1};renderStockInventory()});return;
  }
  const query=String($('search').value||'').trim().toLowerCase();
- const rows=stockRows.filter(row=>row.category===category&&(!query||fields.some(([key])=>String(row[key]??'').toLowerCase().includes(query)))).slice().sort((a,b)=>stockCompare(a,b,stockSort.key,stockSort.direction));
+ const rows=stockRows.filter(row=>row.category===category&&(category!=='caps'||stockMatchesLocation(row))&&(!query||fields.some(([key])=>String(row[key]??'').toLowerCase().includes(query)))).slice().sort((a,b)=>stockCompare(a,b,stockSort.key,stockSort.direction));
  root.innerHTML='<div class="stock-toolbar"><div><button type="button" class="btn" id="stockBack">← Inventory</button><strong>'+stockCategories[category]+'</strong><span class="hint">'+rows.length+' line item'+(rows.length===1?'':'s')+'</span></div><div><button type="button" class="btn" id="stockRefresh">Refresh</button><button type="button" class="btn primary" id="stockAdd">＋ Add line item</button></div></div>'+
+ (category==='caps'?'<div class="stock-cabinet-controls"><label>Cabinet <select id="stockCabinetFilter"><option value="">All cabinets</option>'+Array.from({length:9},(_,i)=>String(i+1)).map(number=>'<option value="'+number+'"'+(stockCabinet===number?' selected':'')+'>'+number+'</option>').join('')+'</select></label><label>Shelf <select id="stockShelfFilter"><option value="">Both shelves</option>'+['A','B'].map(shelf=>'<option value="'+shelf+'"'+(stockShelf===shelf?' selected':'')+'>'+shelf+'</option>').join('')+'</select></label>'+(stockCabinet?'<strong>Cabinet '+stockCabinet+(stockShelf?' · Shelf '+stockShelf:' · Both shelves')+'</strong><button type="button" class="btn" id="stockNfcSetup">Write NFC sticker</button>':'')+'</div>':'')+
  (stockLoading?'<div class="completed-empty">Loading inventory…</div>':stockError?'<div class="completed-empty">'+esc(stockError)+'</div>':'<div class="completed-view"><table class="completed-table stock-table"><thead><tr>'+fields.map(([key,label])=>'<th aria-sort="'+(stockSort.key===key?(stockSort.direction===1?'ascending':'descending'):'none')+'"><button type="button" class="stock-sort" data-stock-sort="'+key+'">'+label+' <span aria-hidden="true">'+(stockSort.key===key?(stockSort.direction===1?'↑':'↓'):'↕')+'</span></button></th>').join('')+'<th>Actions</th></tr></thead><tbody>'+rows.map(row=>'<tr>'+fields.map(([key])=>'<td>'+(key==='color'?'<span class="stock-color-label">'+stockColorSwatchHTML(row)+'<span>'+esc(row.color||'')+'</span></span>':esc(row[key]??''))+'</td>').join('')+'<td><button type="button" class="btn" data-stock-edit="'+esc(row.id)+'">Edit</button>'+(profile?.role==='admin'?' <button type="button" class="delete" data-stock-delete="'+esc(row.id)+'">Delete</button>':'')+'</td></tr>').join('')+'</tbody></table>'+(!rows.length?'<div class="completed-empty">'+(query?'No matching inventory.':'No '+stockCategories[category].toLowerCase()+' inventory yet. Add your first line item.')+'</div>':'')+'</div>');
+ if($('stockCabinetFilter'))$('stockCabinetFilter').onchange=updateStockCabinetFilter;if($('stockShelfFilter'))$('stockShelfFilter').onchange=updateStockCabinetFilter;if($('stockNfcSetup'))$('stockNfcSetup').onclick=openStockNfcWriter;
  bindStockSwatchImages(root);
- $('stockBack').onclick=()=>{stockCategory='';renderStockInventory()};$('stockRefresh').onclick=loadStockInventory;$('stockAdd').onclick=()=>openStockItem();
+ $('stockBack').onclick=()=>{stockCategory='';stockCabinet='';stockShelf='';renderStockInventory()};$('stockRefresh').onclick=loadStockInventory;$('stockAdd').onclick=()=>openStockItem();
  root.querySelectorAll('[data-stock-sort]').forEach(button=>button.onclick=()=>{const key=button.dataset.stockSort;stockSort={key,direction:stockSort.key===key?-stockSort.direction:1};renderStockInventory()});
  root.querySelectorAll('[data-stock-edit]').forEach(button=>button.onclick=()=>openStockItem(button.dataset.stockEdit));
  root.querySelectorAll('[data-stock-delete]').forEach(button=>button.onclick=()=>deleteStockItem(button.dataset.stockDelete,button));
@@ -1757,7 +1814,7 @@ async function loadCloudWorkspace(session){
   remoteJobIds=new Set(ordinaryJobRows.map(r=>r.id));remoteReady=true;const removedDemoSamples=removeDemoSampleJobsForGoLive();if(data.jobs.length!==ordinaryJobRows.length||removedDemoSamples)await syncCloudJobs();if(new URLSearchParams(location.search).get('seedSamples')==='20'&&profile.role==='admin'&&seedDashboardSampleOrders())await syncCloudJobs();if(new URLSearchParams(location.search).get('seedButtons')==='1'&&profile.role==='admin'&&seedSampleButtonMixOrder())await syncCloudJobs();if(new URLSearchParams(location.search).get('cleanSampleDuplicates')==='1'&&profile.role==='admin'&&removeDuplicateSampleButtonOrders())await syncCloudJobs();
   advanceLaserProcessGroups();
   $('authGate').classList.add('hidden');$('authSubmit').disabled=false;showAuthMessage('');$('userLabel').textContent=`${prof.full_name} · ${prof.role}`;$('signOutBtn').classList.remove('hidden');
-  clearInterval(refreshTimer);refreshTimer=setInterval(()=>{if(isBackgroundSyncWindow())refreshCloudJobs()},900000);render();resumePendingOrderInventory();syncPendingSalesReports();
+  clearInterval(refreshTimer);refreshTimer=setInterval(()=>{if(isBackgroundSyncWindow())refreshCloudJobs()},900000);const inventoryRoute=stockInventoryRoute();applyStockInventoryRoute(inventoryRoute);render();if(inventoryRoute)loadStockInventory();resumePendingOrderInventory();syncPendingSalesReports();
  }catch(error){remoteReady=false;authSession=null;profile=null;$('authSubmit').disabled=false;showAuthMessage(error.message||'Could not load your shared shop. Please try again.')}
 }
 function hasActiveEditor(){const root=$('modalRoot');return !!root.querySelector('#fTitle,#orderBackdrop,#customerEditName,#createCustomerName,#expenseForm')}
