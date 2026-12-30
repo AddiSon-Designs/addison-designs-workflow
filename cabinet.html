@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#b8aa89">
+<title>Cabinet inventory — AddiSon Designs</title>
+<link rel="icon" href="brand-icon-192-20261013.png">
+<style>
+:root{font-family:Arial,sans-serif;color:#252622;background:#f4f3ef;--line:#dedbd2;--gold:#b8aa89}*{box-sizing:border-box}body{margin:0}main{max-width:720px;margin:auto;padding:16px}header{display:flex;align-items:center;gap:12px;margin-bottom:16px}header img{width:48px;height:48px;border-radius:12px}h1{font-size:26px;margin:0 0 4px}header p{margin:0;color:#686b66;font-size:14px}.tools,.filters{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0}button,select,input{font:inherit;color:inherit}button{min-height:44px;border:1px solid var(--line);border-radius:8px;background:#fff;padding:10px 14px;cursor:pointer;font-weight:700}button.primary{background:var(--gold);border-color:var(--gold)}button:disabled{opacity:.55;cursor:wait}input,select{border:1px solid var(--line);border-radius:8px;padding:10px;background:white;font-size:16px}.filters input{flex:1;min-width:150px}.filters select{min-height:44px}.summary{font-size:14px;font-weight:700}.status{min-height:20px;font-size:14px;line-height:1.4;margin:10px 0;color:#545b54}.status.error{color:#a32d20}.cards{display:grid;gap:12px}.item{padding:16px;border:1px solid var(--line);border-radius:12px;background:white}.item h2{font-size:17px;margin:0 0 12px}.color{display:flex;gap:12px;align-items:center;font-size:16px;line-height:1.4;margin-bottom:14px}.swatch{width:46px;height:46px;border:1px solid var(--line);border-radius:7px;flex:none;overflow:hidden}.swatch img{width:100%;height:100%;object-fit:cover}.details{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:0 0 14px}.details dt{font-size:11px;text-transform:uppercase;color:#71756f;margin-bottom:4px}.details dd{font-size:15px;margin:0}.quantity-form{display:flex;gap:12px;align-items:end;padding-top:12px;border-top:1px solid var(--line)}.quantity-form label{display:grid;gap:5px;flex:1;min-width:0;font-size:13px;font-weight:700}.quantity-form input{width:100%;font-size:24px;font-weight:700;min-height:50px}.quantity-form button{min-height:50px}.item-status{font-size:13px;line-height:1.4;min-height:18px;margin:7px 0 0}.empty{padding:24px 0;color:#686b66}#shareLink{width:100%;font-size:13px;margin:8px 0}#linkPanel{padding:12px;background:#eeece5;border-radius:9px}small{color:#686b66;line-height:1.4}@media(max-width:380px){main{padding:12px}.quantity-form{gap:8px}.quantity-form button{padding:10px}h1{font-size:23px}}
+</style>
+</head>
+<body><main>
+<header><img src="brand-icon-192-20261013.png" alt="AddiSon Designs"><div><h1 id="title">Cabinet inventory</h1><p>AddiSon Designs</p></div></header>
+<div class="tools"><button id="refresh" type="button">Refresh</button><button id="writeTag" type="button">Write NFC sticker</button><button id="share" type="button">Copy link</button></div>
+<div id="linkPanel" hidden><label for="shareLink">Cabinet link</label><input id="shareLink" readonly><small>Copy this URL into your NFC app to program the sticker.</small></div>
+<div class="filters"><input id="search" type="search" placeholder="Search this cabinet" aria-label="Search this cabinet"><select id="shelf" aria-label="Shelf"><option value="">Both shelves</option><option value="A">Shelf A</option><option value="B">Shelf B</option></select></div>
+<div id="summary" class="summary"></div><div id="status" class="status" role="status">Loading cabinet inventory…</div><div id="cards" class="cards"></div>
+</main><script>
+const endpoint='https://ntnrnegftzmcfctnmudt.supabase.co/functions/v1/cabinet-inventory';
+const fragment=new URLSearchParams(location.hash.slice(1)),token=fragment.get('key')||'';
+const $=id=>document.getElementById(id),esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let items=[],loading=false,saving=false,dirty=false;const drafts=new Map();
+if(['A','B'].includes(fragment.get('shelf')))$('shelf').value=fragment.get('shelf');
+function message(text,error=false){$('status').textContent=text;$('status').classList.toggle('error',error)}
+async function request(action,fields={}){
+ const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify({action,token,...fields})});
+ const result=await response.json().catch(()=>({}));if(!response.ok){const error=new Error(result.error||'Could not reach cabinet inventory.');error.status=response.status;throw error}return result
+}
+function swatch(row){
+ const hex=value=>/^#[0-9a-f]{6}$/i.test(value||'')?value:'';const one=hex(row.swatch_color1),two=hex(row.swatch_color2);let url='';
+ try{const parsed=new URL(row.swatch_url);if(parsed.protocol==='https:'&&(parsed.hostname==='ssactivewear.com'||parsed.hostname.endsWith('.ssactivewear.com')))url=parsed.href}catch{}
+ if(!url&&!one)return '';const background=one?(two?'linear-gradient(135deg,'+one+' 0 50%,'+two+' 50%)':one):'transparent';
+ return '<span class="swatch" style="background:'+background+'">'+(url?'<img src="'+esc(url)+'" alt="'+esc(row.color)+' swatch" loading="lazy">':'')+'</span>'
+}
+function visibleItems(){const query=$('search').value.trim().toLowerCase(),shelf=$('shelf').value;return items.filter(row=>(!shelf||row.cabinet_section===shelf)&&(!query||[row.brand,row.model,row.color,row.size].join(' ').toLowerCase().includes(query)))}
+function updateSummary(){const rows=visibleItems();$('summary').textContent=rows.length+' line item'+(rows.length===1?'':'s')+' · '+rows.reduce((sum,row)=>sum+row.quantity,0)+' caps on hand'}
+function render(){
+ const rows=visibleItems();updateSummary();dirty=drafts.size>0;
+ $('cards').innerHTML=rows.length?rows.map(row=>'<article class="item"><h2>'+esc([row.brand,row.model].filter(Boolean).join(' '))+'</h2><div class="color">'+swatch(row)+'<span>'+esc(row.color)+'</span></div><dl class="details"><div><dt>Size</dt><dd>'+esc(row.size||'—')+'</dd></div><div><dt>Location</dt><dd>Cabinet '+row.cabinet_number+' · Shelf '+esc(row.cabinet_section||'—')+'</dd></div></dl><form class="quantity-form" data-item="'+esc(row.id)+'"><label>Quantity on hand<input name="quantity" type="number" min="0" max="2147483647" step="1" inputmode="numeric" value="'+row.quantity+'" required></label><button type="submit" class="primary">Save quantity</button></form><div class="item-status" aria-live="polite"></div></article>').join(''):'<div class="empty">No inventory matches this view.</div>';
+ $('cards').querySelectorAll('img').forEach(img=>img.onerror=()=>img.remove());
+ $('cards').querySelectorAll('form[data-item]').forEach(form=>{
+  const row=items.find(item=>item.id===form.dataset.item),input=form.elements.quantity,button=form.querySelector('button'),status=form.nextElementSibling;let expected=drafts.get(row.id)?.expected??row.quantity;
+  if(drafts.has(row.id))input.value=drafts.get(row.id).value;
+  input.oninput=()=>{if(input.value.trim()&&Number(input.value)===row.quantity)drafts.delete(row.id);else drafts.set(row.id,{value:input.value,expected});dirty=drafts.size>0;status.textContent=''};
+  form.onsubmit=async event=>{
+   event.preventDefault();const quantity=Number(input.value);if(!input.value.trim()||!Number.isInteger(quantity)||quantity<0||quantity>2147483647){status.textContent='Enter a whole number, zero or greater.';return}
+   if(saving)return;saving=true;button.disabled=true;button.textContent='Saving…';status.textContent='';
+   try{const result=await request('quantity',{id:row.id,quantity,expected_quantity:expected});Object.assign(row,result.item);expected=row.quantity;input.value=row.quantity;status.textContent='Quantity saved.';drafts.delete(row.id);dirty=drafts.size>0;updateSummary()}
+   catch(error){status.textContent=error.message;if(error.status===409){drafts.delete(row.id);dirty=drafts.size>0;saving=false;await load();message('The count changed. Inventory has been refreshed.',true)}}
+   finally{saving=false;button.disabled=false;button.textContent='Save quantity'}
+  }
+ })
+}
+async function load(){
+ if(loading||saving)return;if(!/^[A-Za-z0-9_-]{43}$/.test(token)){message('This cabinet link is incomplete. Open the link written to your NFC sticker.',true);return}
+ loading=true;$('refresh').disabled=true;message('Loading cabinet inventory…');
+ try{const result=await request('list');items=result.items||[];$('title').textContent='Cabinet '+result.cabinet;document.title='Cabinet '+result.cabinet+' inventory — AddiSon Designs';render();message('')}
+ catch(error){message(error.message,true)}finally{loading=false;$('refresh').disabled=false}
+}
+$('refresh').onclick=()=>{if(dirty&&!confirm('Discard unsaved quantity changes and refresh?'))return;drafts.clear();dirty=false;load()};
+$('search').oninput=render;$('shelf').onchange=render;
+$('share').onclick=async()=>{try{await navigator.clipboard.writeText(location.href);message('Cabinet link copied.')}catch{$('linkPanel').hidden=false;$('shareLink').value=location.href;$('shareLink').select()}};
+$('writeTag').onclick=async()=>{
+ if(!('NDEFReader' in window)){$('linkPanel').hidden=false;$('shareLink').value=location.href;message('Open this link in Chrome on Android to write directly, or copy it into your NFC app.');return}
+ const button=$('writeTag'),controller=new AbortController(),timer=setTimeout(()=>controller.abort(),60000);button.disabled=true;message('Allow NFC access, then hold the back of your phone against the sticker.');
+ try{await new NDEFReader().write({records:[{recordType:'url',data:location.href}]},{signal:controller.signal});message('Sticker written. Move your phone away, then tap the sticker to open this cabinet.')}
+ catch(error){message(error.name==='AbortError'?'Writing timed out. Tap Write NFC sticker to try again.':'Could not write the sticker: '+(error.message||'Check that NFC is enabled.'),true)}
+ finally{clearTimeout(timer);button.disabled=false}
+};
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!dirty&&!saving)load()});
+setInterval(()=>{if(document.visibilityState==='visible'&&!dirty&&!saving)load()},60000);
+load();
+</script></body></html>
