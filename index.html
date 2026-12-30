@@ -1174,10 +1174,18 @@ async function copyStockCabinetLink(url,input){
  try{if(!navigator.clipboard?.writeText)throw new Error('Copy unavailable');await navigator.clipboard.writeText(url);toast('Cabinet link copied')}
  catch{input?.focus();input?.select();toast('Press and hold the link to copy it.')}
 }
-function openStockNfcWriter(){
- const url=stockCabinetLink();if(!url){toast('Select a cabinet number first.');return}
- const label='Cabinet '+stockCabinet+(stockShelf?' · Shelf '+stockShelf:' · Both shelves'),root=$('modalRoot');let controller=null,timer=null;
- root.innerHTML='<div class="modal-backdrop" id="stockNfcBackdrop"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="stockNfcTitle"><div class="modalhead"><h2 id="stockNfcTitle">Program NFC sticker</h2><button class="close" type="button" id="stockNfcClose" aria-label="Close">×</button></div><div class="form"><strong>'+esc(label)+'</strong><p>Tap Write sticker, allow NFC access, then hold the back of your phone against the sticker. This replaces its current link.</p><label for="stockNfcLink">Inventory link</label><input id="stockNfcLink" readonly value="'+esc(url)+'"><div id="stockNfcStatus" class="hint" role="status"></div></div><div class="modalfoot"><button class="btn" type="button" id="stockNfcCopy">Copy link</button><div class="footright"><button class="btn" type="button" id="stockNfcCancel">Close</button><button class="btn primary" type="button" id="stockNfcWrite">Write sticker</button></div></div></div></div>';
+async function stockPublicCabinetLink(cabinet=stockCabinet,shelf=stockShelf){
+ const session=await ensureFreshCloudSession();
+ const response=await fetch(SUPABASE_URL+'/functions/v1/cabinet-inventory',{method:'POST',headers:{'Content-Type':'application/json',apikey:SUPABASE_PUBLISHABLE_KEY,Authorization:'Bearer '+session.access_token},body:JSON.stringify({action:'link',cabinet:Number(cabinet),shelf})});
+ const result=await response.json().catch(()=>({}));if(!response.ok||!result.url)throw new Error(result.error||'Could not prepare the cabinet link.');
+ return result.url
+}
+async function openStockNfcWriter(){
+ const cabinet=stockCabinet,shelf=stockShelf;if(!validStockCabinet(cabinet)){toast('Select a cabinet number first.');return}
+ const trigger=$('stockNfcSetup');if(trigger)trigger.disabled=true;let url;
+ try{url=await stockPublicCabinetLink(cabinet,shelf)}catch(error){toast(error.message||'Could not prepare the cabinet link.');return}finally{if(trigger?.isConnected)trigger.disabled=false}
+ const label='Cabinet '+cabinet+(shelf?' · Shelf '+shelf:' · Both shelves'),root=$('modalRoot');let controller=null,timer=null;
+ root.innerHTML='<div class="modal-backdrop" id="stockNfcBackdrop"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="stockNfcTitle"><div class="modalhead"><h2 id="stockNfcTitle">Program NFC sticker</h2><button class="close" type="button" id="stockNfcClose" aria-label="Close">×</button></div><div class="form"><strong>'+esc(label)+'</strong><p>Tap Write sticker, allow NFC access, then hold the back of your phone against the sticker. This replaces its current link. The new link opens cabinet inventory and allows quantity changes without signing in.</p><label for="stockNfcLink">Inventory link</label><input id="stockNfcLink" readonly value="'+esc(url)+'"><div id="stockNfcStatus" class="hint" role="status"></div></div><div class="modalfoot"><button class="btn" type="button" id="stockNfcCopy">Copy link</button><div class="footright"><button class="btn" type="button" id="stockNfcCancel">Close</button><button class="btn primary" type="button" id="stockNfcWrite">Write sticker</button></div></div></div></div>';
  const close=()=>{controller?.abort();clearTimeout(timer);closeModal()};
  $('stockNfcClose').onclick=close;$('stockNfcCancel').onclick=close;$('stockNfcBackdrop').onclick=event=>{if(event.target.id==='stockNfcBackdrop')close()};
  $('stockNfcCopy').onclick=()=>copyStockCabinetLink(url,$('stockNfcLink'));
